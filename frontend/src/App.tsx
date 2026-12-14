@@ -1,0 +1,3622 @@
+import { useState, type FormEvent } from 'react'
+import './App.css'
+
+type Court = {
+  id: number
+  name: string
+  weekdayRate: number
+  weekendRate: number
+  detail: string
+  availabilityMode: 'open' | 'custom' | 'closed'
+  openHour: number
+  closeHour: number
+}
+
+type BookingSlot = {
+  courtId: number
+  hour: number
+  rate: number
+}
+
+type EquipmentKey = 'paddles' | 'ballPacks'
+type HourlyEquipmentKey = 'trainingKits' | 'ballMachines'
+type EquipmentSelection = Record<EquipmentKey, number> & { beginnerBundle: boolean }
+type HourlyEquipmentSelection = Record<HourlyEquipmentKey, BookingSlot[]>
+type SavedEquipmentExtras = {
+  ballPacks?: number
+  beginnerBundle?: boolean
+  trainingKits?: number
+  ballMachines?: number
+  trainingKitSlots?: BookingSlot[]
+  ballMachineSlots?: BookingSlot[]
+}
+
+type EquipmentHandoffStatus = 'Issued' | 'Returned'
+type SavedEquipmentHandoff = {
+  paddles?: EquipmentHandoffStatus
+  ballPacks?: EquipmentHandoffStatus
+  trainingKits?: EquipmentHandoffStatus
+  ballMachines?: EquipmentHandoffStatus
+}
+
+type DemoRequest = {
+  reference: string
+  date: string
+  playerName: string
+  mobile: string
+  slots: BookingSlot[]
+  paddles: number
+  extras?: SavedEquipmentExtras
+  equipmentHandoff?: SavedEquipmentHandoff
+  total: number
+  status: 'Pending' | 'Confirmed' | 'Declined' | 'Cancelled'
+  source?: 'Walk-in' | 'Phone' | 'Facebook' | 'Other'
+}
+
+type EquipmentOption = {
+  id: EquipmentKey
+  label: string
+  rate: number
+  unit: 'booking' | 'pack'
+  stock: number
+}
+
+type HourlyEquipmentOption = {
+  id: HourlyEquipmentKey
+  label: string
+  rate: number
+  stock: number
+}
+
+type InventorySettings = Record<EquipmentKey | HourlyEquipmentKey, {
+  rate: number
+  stock: number
+  available: boolean
+}>
+
+type InventoryId = keyof InventorySettings
+type InventoryField = 'rate' | 'stock'
+type InventoryDrafts = Record<InventoryId, Record<InventoryField, string>>
+
+type VenueProfile = {
+  name: string
+  initials: string
+  location: string
+  bookingLink: string
+  description: string
+  showOpenPlay: boolean
+  showCoaching: boolean
+}
+
+type SessionCard = {
+  id: string
+  level: SkillLevel
+  title: string
+  time: string
+  court: string
+  price: number
+  spotsRemaining: number
+  description?: string
+  coach?: string
+  action: 'Request a spot' | 'Join waitlist' | 'Request lesson'
+}
+
+type Page = 'booking' | 'open-play' | 'coaching' | 'staff'
+type Perspective = 'player' | 'staff'
+type StaffTab = 'Calendar' | 'Sessions' | 'Court settings' | 'Reports'
+type StaffCalendarMode = 'Agenda' | 'Grid'
+type SlotStatus = 'available' | 'booked' | 'pending'
+type SkillLevel = 'All levels' | 'Beginner' | 'Intermediate' | 'Advanced'
+
+type StaffCalendarEvent = {
+  id: string
+  hour: number
+  courtId: number
+  title: string
+  detail: string
+  gridDetail?: string
+  kind: 'booking' | 'session' | 'block'
+  status?: 'Pending' | 'Confirmed' | 'Blocked'
+}
+
+type StaffTimeBlock = {
+  id: string
+  date: string
+  courtId: number
+  hour: number
+  reason: string
+}
+
+type StaffSessionCategory = 'Open play' | 'Clinic' | 'Private'
+type StaffSessionParticipant = {
+  id: string
+  name: string
+  reference: string
+  status: 'Confirmed' | 'Checked in' | 'Waitlisted'
+}
+
+type StaffSession = {
+  id: string
+  date?: string
+  category: StaffSessionCategory
+  title: string
+  courtId: number
+  skillLevel: SkillLevel
+  capacity: number
+  price: number
+  startHour: number
+  endHour: number
+  participants: StaffSessionParticipant[]
+}
+
+type StaffSessionDraft = {
+  capacity: number
+  startHour: number
+  endHour: number
+}
+
+type StaffRequestSelection = { kind: 'demo' } | { kind: 'saved'; reference: string }
+type DemoPendingEquipment = {
+  paddles: number
+  ballPacks: number
+  trainingKitSlots: BookingSlot[]
+  ballMachineSlots: BookingSlot[]
+}
+type StaffRequestDraftOverrides = Record<
+  string,
+  Pick<DemoRequest, 'paddles' | 'extras' | 'equipmentHandoff' | 'total'>
+>
+
+type StaffReportRecord = {
+  reference: string
+  playerName: string
+  status: DemoRequest['status']
+  slots: BookingSlot[]
+  total: number
+}
+
+const courts: Court[] = [
+  { id: 1, name: 'Court 1', weekdayRate: 400, weekendRate: 400, detail: 'Classic court · Near entrance', availabilityMode: 'open', openHour: 8, closeHour: 22 },
+  { id: 2, name: 'Court 2', weekdayRate: 400, weekendRate: 500, detail: 'Covered court · Center', availabilityMode: 'open', openHour: 8, closeHour: 22 },
+  { id: 3, name: 'Court 3', weekdayRate: 450, weekendRate: 550, detail: 'Outdoor court · Garden side', availabilityMode: 'open', openHour: 8, closeHour: 22 },
+  { id: 4, name: 'Court 4', weekdayRate: 400, weekendRate: 450, detail: 'Covered court · Clubhouse side', availabilityMode: 'open', openHour: 8, closeHour: 22 },
+]
+
+const defaultVenueProfile: VenueProfile = {
+  name: 'Mactan Pickleball Club',
+  initials: 'MPC',
+  location: 'Lapu-Lapu City, Cebu',
+  bookingLink: 'm.me/mactanpickleballclub',
+  description: 'Submit your request and the venue will confirm your schedule.',
+  showOpenPlay: true,
+  showCoaching: true,
+}
+
+const hours = {
+  overnight: [0, 1, 2, 3, 4, 5],
+  morning: [6, 7, 8, 9, 10, 11],
+  afternoon: [12, 13, 14, 15, 16, 17],
+  evening: [18, 19, 20, 21, 22, 23],
+}
+
+const staffDemoEvents: StaffCalendarEvent[] = [
+  {
+    id: 'demo-confirmed',
+    hour: 8,
+    courtId: 1,
+    title: 'MPC-1001',
+    detail: 'Carlos Reyes · Confirmed',
+    kind: 'booking',
+    status: 'Confirmed',
+  },
+  {
+    id: 'demo-pending',
+    hour: 9,
+    courtId: 2,
+    title: 'MPC-1002',
+    detail: 'Mia Santos · Pending',
+    kind: 'booking',
+    status: 'Pending',
+  },
+]
+
+const unavailable: Record<number, Record<number, SlotStatus>> = {
+  1: { 8: 'booked', 17: 'pending' },
+  2: { 11: 'booked', 15: 'booked' },
+  3: { 7: 'pending', 19: 'booked' },
+  4: { 9: 'booked', 18: 'pending' },
+}
+
+const storageKey = 'mactan-demo-booking-requests'
+const staffRequestDrawerSessionKey = 'mactan-demo-staff-request-drawer'
+const staffBlocksStorageKey = 'mactan-demo-staff-blocks'
+const staffSessionsStorageKey = 'mactan-demo-staff-sessions'
+const venueProfileStorageKey = 'mactan-demo-venue-profile'
+const courtSettingsStorageKey = 'mactan-demo-court-settings'
+const inventorySettingsStorageKey = 'mactan-demo-inventory-settings'
+const paddleRate = 80
+const paddleStock = 8
+const ballPackRate = 150
+const trainingKitRate = 150
+const ballMachineRate = 300
+const beginnerBundleRate = 470
+
+const defaultInventorySettings: InventorySettings = {
+  paddles: { rate: paddleRate, stock: paddleStock, available: true },
+  ballPacks: { rate: ballPackRate, stock: 12, available: true },
+  trainingKits: { rate: trainingKitRate, stock: 1, available: true },
+  ballMachines: { rate: ballMachineRate, stock: 1, available: true },
+}
+
+const openPlaySessions: SessionCard[] = [
+  {
+    id: 'beginner-open-play',
+    level: 'Beginner',
+    title: 'Beginner Open Play',
+    time: '9:00 AM–12:00 PM',
+    court: 'Court 4',
+    price: 300,
+    spotsRemaining: 2,
+    description: 'New to pickleball? Build confidence and enjoy friendly rallies.',
+    action: 'Request a spot',
+  },
+  {
+    id: 'intermediate-rally-night',
+    level: 'Intermediate',
+    title: 'Intermediate Rally Night',
+    time: '6:00 PM–9:00 PM',
+    court: 'Court 2',
+    price: 250,
+    spotsRemaining: 5,
+    description: 'Comfortable with the rules and ready for faster rallies.',
+    action: 'Request a spot',
+  },
+  {
+    id: 'advanced-challenge-court',
+    level: 'Advanced',
+    title: 'Advanced Challenge Court',
+    time: '8:00 PM–10:00 PM',
+    court: 'Court 1',
+    price: 300,
+    spotsRemaining: 0,
+    description: 'Experienced players looking for fast, competitive games.',
+    action: 'Join waitlist',
+  },
+]
+
+const coachingSessions: SessionCard[] = [
+  {
+    id: 'beginner-clinic',
+    level: 'Beginner',
+    title: 'Beginner Clinic',
+    time: '2:00 PM–4:00 PM',
+    court: 'Court 3',
+    price: 350,
+    spotsRemaining: 4,
+    coach: 'Coach Ana',
+    action: 'Request a spot',
+  },
+  {
+    id: 'private-lesson-marco',
+    level: 'All levels',
+    title: 'Private lesson with Coach Marco',
+    time: '4:00 PM–5:00 PM',
+    court: 'Court 1',
+    price: 900,
+    spotsRemaining: 1,
+    coach: 'Coach Marco',
+    action: 'Request lesson',
+  },
+]
+
+function makeDemoParticipants(prefix: string, label: string, count: number): StaffSessionParticipant[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `${prefix}-${index + 1}`,
+    name: `${label} ${index + 1}`,
+    reference: `MPC-${prefix.toUpperCase()}-20261121-${String(index + 1).padStart(3, '0')}`,
+    status: 'Confirmed' as const,
+  }))
+}
+
+const demoStaffSessions: StaffSession[] = [
+  {
+    id: 'staff-beginner-open-play',
+    category: 'Open play',
+    title: 'Beginner Open Play',
+    courtId: 4,
+    skillLevel: 'Beginner',
+    capacity: 8,
+    price: 300,
+    startHour: 18,
+    endHour: 20,
+    participants: makeDemoParticipants('beginner-player', 'Demo Player', 6),
+  },
+  {
+    id: 'staff-intermediate-rally',
+    category: 'Open play',
+    title: 'Intermediate Rally Night',
+    courtId: 2,
+    skillLevel: 'Intermediate',
+    capacity: 6,
+    price: 250,
+    startHour: 18,
+    endHour: 20,
+    participants: makeDemoParticipants('rally-player', 'Rally Player', 3),
+  },
+  {
+    id: 'staff-advanced-challenge',
+    category: 'Open play',
+    title: 'Advanced Challenge Court',
+    courtId: 1,
+    skillLevel: 'Advanced',
+    capacity: 4,
+    price: 300,
+    startHour: 20,
+    endHour: 22,
+    participants: makeDemoParticipants('advanced-player', 'Advanced Player', 4),
+  },
+  {
+    id: 'staff-beginner-clinic',
+    category: 'Clinic',
+    title: 'Beginner Clinic',
+    courtId: 3,
+    skillLevel: 'Beginner',
+    capacity: 8,
+    price: 350,
+    startHour: 14,
+    endHour: 16,
+    participants: [],
+  },
+  {
+    id: 'staff-private-lesson',
+    category: 'Private',
+    title: 'Private lesson with Coach Marco',
+    courtId: 1,
+    skillLevel: 'All levels',
+    capacity: 1,
+    price: 900,
+    startHour: 16,
+    endHour: 17,
+    participants: [],
+  },
+]
+
+function emptyEquipmentSelection(): EquipmentSelection {
+  return { paddles: 0, ballPacks: 0, beginnerBundle: false }
+}
+
+function emptyHourlyEquipmentSelection(): HourlyEquipmentSelection {
+  return { trainingKits: [], ballMachines: [] }
+}
+
+function localDateString(date: Date) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date)
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((item) => item.type === type)?.value ?? ''
+  return `${part('year')}-${part('month')}-${part('day')}`
+}
+
+function isWeekendDate(date: string) {
+  const day = new Date(`${date}T12:00:00+08:00`).getUTCDay()
+  return day === 0 || day === 6
+}
+
+const today = localDateString(new Date())
+
+function formatDate(date: string) {
+  return new Date(`${date}T12:00:00+08:00`).toLocaleDateString('en-PH', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'Asia/Manila',
+  })
+}
+
+function formatRateDate(date: string) {
+  return new Date(`${date}T12:00:00+08:00`).toLocaleDateString('en-PH', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'Asia/Manila',
+  })
+}
+
+function formatClockTime(hour: number) {
+  const normalizedHour = hour % 24
+  return `${normalizedHour % 12 || 12}:00 ${normalizedHour < 12 ? 'AM' : 'PM'}`
+}
+
+function formatHour(hour: number) {
+  return `${formatClockTime(hour)} – ${formatClockTime(hour + 1)}`
+}
+
+function formatHourRange(group: keyof typeof hours) {
+  const groupHours = hours[group]
+  return `${formatClockTime(groupHours[0])}–${formatClockTime(groupHours[groupHours.length - 1] + 1)}`
+}
+
+function formatEquipmentSlotLabel(slot: BookingSlot) {
+  return `C${slot.courtId} ${slot.hour % 12 || 12}${slot.hour < 12 ? 'AM' : 'PM'}`
+}
+
+function sameBookingSlot(
+  left: Pick<BookingSlot, 'courtId' | 'hour'>,
+  right: Pick<BookingSlot, 'courtId' | 'hour'>,
+) {
+  return left.courtId === right.courtId && left.hour === right.hour
+}
+
+function formatMoney(amount: number) {
+  return `₱${amount.toLocaleString('en-PH')}`
+}
+
+function getEquipmentSummary(request: DemoRequest) {
+  const items = [
+    request.paddles > 0
+      ? `${request.paddles} rental paddle${request.paddles === 1 ? '' : 's'}`
+      : null,
+    (request.extras?.ballPacks ?? 0) > 0
+      ? `${request.extras?.ballPacks} ball pack${request.extras?.ballPacks === 1 ? '' : 's'}`
+      : null,
+    request.extras?.beginnerBundle ? 'Beginner bundle' : null,
+  ].filter((item): item is string => item !== null)
+  const trainingKitSlots = request.extras?.trainingKitSlots ?? []
+  const ballMachineSlots = request.extras?.ballMachineSlots ?? []
+
+  if (trainingKitSlots.length > 0) {
+    items.push(
+      ...trainingKitSlots.map(
+        (slot) => `Training kit · Court ${slot.courtId} · ${formatHour(slot.hour)}`,
+      ),
+    )
+  } else if ((request.extras?.trainingKits ?? 0) > 0) {
+    items.push(`${request.extras?.trainingKits} training kit${request.extras?.trainingKits === 1 ? '' : 's'}`)
+  }
+
+  if (ballMachineSlots.length > 0) {
+    items.push(
+      ...ballMachineSlots.map(
+        (slot) => `Ball machine · Court ${slot.courtId} · ${formatHour(slot.hour)}`,
+      ),
+    )
+  } else if ((request.extras?.ballMachines ?? 0) > 0) {
+    items.push(`${request.extras?.ballMachines} ball machine${request.extras?.ballMachines === 1 ? '' : 's'}`)
+  }
+
+  return items
+}
+
+function getRequests(): DemoRequest[] {
+  const saved = localStorage.getItem(storageKey)
+  if (!saved) return []
+  return (JSON.parse(saved) as DemoRequest[]).map((request) => {
+    const resetRequest = { ...request }
+    delete resetRequest.equipmentHandoff
+    return resetRequest
+  })
+}
+
+function getStoredStaffRequestDrawer(): StaffRequestSelection | null {
+  const saved = sessionStorage.getItem(staffRequestDrawerSessionKey)
+  if (saved === 'demo') return { kind: 'demo' }
+  if (saved?.startsWith('saved:')) {
+    const reference = saved.slice('saved:'.length)
+    if (reference) return { kind: 'saved', reference }
+  }
+  return null
+}
+
+function saveRequests(requests: DemoRequest[]) {
+  localStorage.setItem(storageKey, JSON.stringify(requests))
+}
+
+function getStaffBlocks(): StaffTimeBlock[] {
+  const saved = localStorage.getItem(staffBlocksStorageKey)
+  return saved ? (JSON.parse(saved) as StaffTimeBlock[]) : []
+}
+
+function saveStaffBlocks(blocks: StaffTimeBlock[]) {
+  localStorage.setItem(staffBlocksStorageKey, JSON.stringify(blocks))
+}
+
+function getStaffSessions(): StaffSession[] {
+  const saved = localStorage.getItem(staffSessionsStorageKey)
+  return saved ? (JSON.parse(saved) as StaffSession[]) : demoStaffSessions
+}
+
+function saveStaffSessions(sessions: StaffSession[]) {
+  localStorage.setItem(staffSessionsStorageKey, JSON.stringify(sessions))
+}
+
+function getVenueProfile(): VenueProfile {
+  const saved = localStorage.getItem(venueProfileStorageKey)
+  return saved
+    ? { ...defaultVenueProfile, ...(JSON.parse(saved) as Partial<VenueProfile>) }
+    : defaultVenueProfile
+}
+
+function saveVenueProfile(profile: VenueProfile) {
+  localStorage.setItem(venueProfileStorageKey, JSON.stringify(profile))
+}
+
+function getCourtSettings(): Court[] {
+  const saved = localStorage.getItem(courtSettingsStorageKey)
+  if (!saved) return courts
+  const savedCourts = JSON.parse(saved) as Partial<Court>[]
+  return courts.map((court) => ({
+    ...court,
+    ...savedCourts.find((savedCourt) => savedCourt.id === court.id),
+  }))
+}
+
+function saveCourtSettings(settings: Court[]) {
+  localStorage.setItem(courtSettingsStorageKey, JSON.stringify(settings))
+}
+
+function getInventorySettings(): InventorySettings {
+  const saved = localStorage.getItem(inventorySettingsStorageKey)
+  if (!saved) return defaultInventorySettings
+  const savedSettings = JSON.parse(saved) as Partial<InventorySettings>
+  return {
+    paddles: { ...defaultInventorySettings.paddles, ...savedSettings.paddles },
+    ballPacks: { ...defaultInventorySettings.ballPacks, ...savedSettings.ballPacks },
+    trainingKits: { ...defaultInventorySettings.trainingKits, ...savedSettings.trainingKits },
+    ballMachines: { ...defaultInventorySettings.ballMachines, ...savedSettings.ballMachines },
+  }
+}
+
+function saveInventorySettings(settings: InventorySettings) {
+  localStorage.setItem(inventorySettingsStorageKey, JSON.stringify(settings))
+}
+
+function createInventoryDrafts(settings: InventorySettings): InventoryDrafts {
+  return {
+    paddles: { rate: String(settings.paddles.rate), stock: String(settings.paddles.stock) },
+    ballPacks: { rate: String(settings.ballPacks.rate), stock: String(settings.ballPacks.stock) },
+    trainingKits: { rate: String(settings.trainingKits.rate), stock: String(settings.trainingKits.stock) },
+    ballMachines: { rate: String(settings.ballMachines.rate), stock: String(settings.ballMachines.stock) },
+  }
+}
+
+function trimSlotsToStock(slots: BookingSlot[], stock: number) {
+  const usageByHour = new Map<number, number>()
+  return slots.filter(({ hour }) => {
+    const usage = usageByHour.get(hour) ?? 0
+    if (usage >= stock) return false
+    usageByHour.set(hour, usage + 1)
+    return true
+  })
+}
+
+function isSlotAllowedByCourtSettings(slot: BookingSlot, courtSettings: Court[]) {
+  const court = courtSettings.find((item) => item.id === slot.courtId)
+  return Boolean(
+    court &&
+      court.availabilityMode !== 'closed' &&
+      (court.availabilityMode !== 'custom' || (slot.hour >= court.openHour && slot.hour < court.closeHour)),
+  )
+}
+
+function App() {
+  const [staffRequestDrawer, setStaffRequestDrawer] = useState<StaffRequestSelection | null>(
+    () => getStoredStaffRequestDrawer(),
+  )
+  const [page, setPage] = useState<Page>(() => (staffRequestDrawer ? 'staff' : 'booking'))
+  const [perspective, setPerspective] = useState<Perspective>(() =>
+    staffRequestDrawer ? 'staff' : 'player',
+  )
+  const [venueProfile, setVenueProfile] = useState<VenueProfile>(() => getVenueProfile())
+  const [venueProfileDraft, setVenueProfileDraft] = useState<VenueProfile>(() => getVenueProfile())
+  const [venueProfileError, setVenueProfileError] = useState('')
+  const [courtSettings, setCourtSettings] = useState<Court[]>(() => getCourtSettings())
+  const [courtSettingsErrors, setCourtSettingsErrors] = useState<Record<number, string>>({})
+  const [inventorySettings, setInventorySettings] = useState<InventorySettings>(() => getInventorySettings())
+  const [inventoryDrafts, setInventoryDrafts] = useState<InventoryDrafts>(
+    () => createInventoryDrafts(getInventorySettings()),
+  )
+  const [inventoryErrors, setInventoryErrors] = useState<Partial<Record<InventoryId, string>>>({})
+  const [date, setDate] = useState(() => {
+    const tomorrow = new Date()
+    tomorrow.setDate(tomorrow.getDate() + 1)
+    return localDateString(tomorrow)
+  })
+  const [staffDate, setStaffDate] = useState(date)
+  const [staffTab, setStaffTab] = useState<StaffTab>('Calendar')
+  const [staffCalendarMode, setStaffCalendarMode] = useState<StaffCalendarMode>('Agenda')
+  const [staffJumpHour, setStaffJumpHour] = useState('14')
+  const [staffDialog, setStaffDialog] = useState<'booking' | 'block' | 'requests' | null>(null)
+  const [showStaffPendingRequests, setShowStaffPendingRequests] = useState(
+    () => staffRequestDrawer !== null,
+  )
+  const [demoPendingEquipment, setDemoPendingEquipment] = useState<DemoPendingEquipment>({
+    paddles: 0,
+    ballPacks: 0,
+    trainingKitSlots: [],
+    ballMachineSlots: [],
+  })
+  const [demoPendingEquipmentHandoff, setDemoPendingEquipmentHandoff] =
+    useState<SavedEquipmentHandoff>({})
+  const [staffRequestDraftOverrides, setStaffRequestDraftOverrides] =
+    useState<StaffRequestDraftOverrides>({})
+  const [staffBookingCourtId, setStaffBookingCourtId] = useState(1)
+  const [staffBookingDate, setStaffBookingDate] = useState(date)
+  const [staffBookingHours, setStaffBookingHours] = useState<number[]>([8])
+  const [staffBlockStartHour, setStaffBlockStartHour] = useState(12)
+  const [staffBlockEndHour, setStaffBlockEndHour] = useState(14)
+  const [staffActionError, setStaffActionError] = useState('')
+  const [staffBlocks, setStaffBlocks] = useState<StaffTimeBlock[]>(() => getStaffBlocks())
+  const [staffSessions, setStaffSessions] = useState<StaffSession[]>(() => getStaffSessions())
+  const [showAddSessionForm, setShowAddSessionForm] = useState(false)
+  const [staffSessionError, setStaffSessionError] = useState('')
+  const [staffSessionDraft, setStaffSessionDraft] = useState<StaffSessionDraft>({
+    capacity: 8,
+    startHour: 20,
+    endHour: 22,
+  })
+  const [demoPendingStatus, setDemoPendingStatus] = useState<'Pending' | 'Confirmed' | 'Declined'>('Pending')
+  const [requests, setRequests] = useState<DemoRequest[]>(() => getRequests())
+  const [courtId, setCourtId] = useState<number | null>(1)
+  const [selected, setSelected] = useState<BookingSlot[]>([])
+  const [equipment, setEquipment] = useState<EquipmentSelection>(emptyEquipmentSelection)
+  const [hourlyEquipment, setHourlyEquipment] = useState<HourlyEquipmentSelection>(
+    emptyHourlyEquipmentSelection,
+  )
+  const [playerName, setPlayerName] = useState('')
+  const [mobile, setMobile] = useState('')
+  const [confirmation, setConfirmation] = useState<DemoRequest | null>(null)
+  const [showStatusLookup, setShowStatusLookup] = useState(false)
+  const [lookupReference, setLookupReference] = useState('')
+  const [lookupMobile, setLookupMobile] = useState('')
+  const [lookupResult, setLookupResult] = useState<DemoRequest | null | undefined>(undefined)
+  const [skill, setSkill] = useState<SkillLevel>('All levels')
+  const [sessionDate, setSessionDate] = useState(date)
+  const [sessionNotice, setSessionNotice] = useState('')
+
+  const courts = courtSettings
+  const equipmentOptions: Record<EquipmentKey, EquipmentOption> = {
+    paddles: {
+      id: 'paddles',
+      label: 'Rental paddle',
+      rate: inventorySettings.paddles.rate,
+      unit: 'booking',
+      stock: inventorySettings.paddles.stock,
+    },
+    ballPacks: {
+      id: 'ballPacks',
+      label: 'Ball pack',
+      rate: inventorySettings.ballPacks.rate,
+      unit: 'pack',
+      stock: inventorySettings.ballPacks.stock,
+    },
+  }
+  const hourlyEquipmentOptions: Record<HourlyEquipmentKey, HourlyEquipmentOption> = {
+    trainingKits: {
+      id: 'trainingKits',
+      label: 'Training kit with cones and targets',
+      rate: inventorySettings.trainingKits.rate,
+      stock: inventorySettings.trainingKits.stock,
+    },
+    ballMachines: {
+      id: 'ballMachines',
+      label: 'Ball machine',
+      rate: inventorySettings.ballMachines.rate,
+      stock: inventorySettings.ballMachines.stock,
+    },
+  }
+  const currentCourt = courtId === null ? null : courts.find((court) => court.id === courtId) ?? null
+  const isWeekend = isWeekendDate(date)
+  const courtTotal = selected.reduce((sum, slot) => sum + slot.rate, 0)
+  const sortedSelectedSlots = [...selected].sort(
+    (left, right) => left.hour - right.hour || left.courtId - right.courtId,
+  )
+  const equipmentTotal =
+    equipment.paddles * inventorySettings.paddles.rate +
+    equipment.ballPacks * inventorySettings.ballPacks.rate +
+    hourlyEquipment.trainingKits.length * inventorySettings.trainingKits.rate +
+    hourlyEquipment.ballMachines.length * inventorySettings.ballMachines.rate +
+    (equipment.beginnerBundle ? beginnerBundleRate : 0)
+  const total = courtTotal + equipmentTotal
+  const staffDayRequests = requests.filter((request) => request.date === staffDate)
+  const staffPendingRequests = staffDayRequests.filter((request) => request.status === 'Pending')
+  const staffConfirmedRequests = staffDayRequests.filter((request) => request.status === 'Confirmed')
+  const visibleStaffSessions = staffSessions.filter(
+    (session) => !session.date || session.date === staffDate,
+  )
+  const staffCalendarEvents: StaffCalendarEvent[] = [
+    ...staffDemoEvents
+      .filter((event) => event.id !== 'demo-pending' || demoPendingStatus !== 'Declined')
+      .map((event) =>
+        event.id === 'demo-pending'
+          ? {
+              ...event,
+              status: demoPendingStatus === 'Pending' ? ('Pending' as const) : ('Confirmed' as const),
+              detail: `Mia Santos · ${demoPendingStatus}`,
+            }
+          : event,
+      ),
+    ...visibleStaffSessions.flatMap((session) => {
+      const confirmedCount = session.participants.filter(
+        (participant) => participant.status === 'Confirmed' || participant.status === 'Checked in',
+      ).length
+      return Array.from({ length: Math.max(0, session.endHour - session.startHour) }, (_, index) => {
+        const hour = session.startHour + index
+        return {
+          id: `${session.id}-${hour}`,
+          hour,
+          courtId: session.courtId,
+          title: session.title,
+          detail: `${session.category} · Session`,
+          gridDetail: `${confirmedCount}/${session.capacity} joined`,
+          kind: 'session' as const,
+        }
+      })
+    }),
+    ...staffDayRequests
+      .filter((request) => request.status === 'Pending' || request.status === 'Confirmed')
+      .flatMap((request) =>
+        request.slots.map((slot) => ({
+          id: `${request.reference}-${slot.courtId}-${slot.hour}`,
+          hour: slot.hour,
+          courtId: slot.courtId,
+          title: request.reference,
+          detail: `${request.playerName} · ${request.status}`,
+          kind: 'booking' as const,
+          status: request.status as 'Pending' | 'Confirmed',
+        })),
+      ),
+    ...staffBlocks
+      .filter((block) => block.date === staffDate)
+      .map((block) => ({
+        id: block.id,
+        hour: block.hour,
+        courtId: block.courtId,
+        title: 'Blocked time',
+        detail: block.reason,
+        kind: 'block' as const,
+        status: 'Blocked' as const,
+      })),
+  ].sort((left, right) => left.hour - right.hour || left.courtId - right.courtId)
+  const staffPendingCount =
+    staffPendingRequests.length + (demoPendingStatus === 'Pending' ? 1 : 0)
+  const reportHourlyRate = (reportCourtId: number) => {
+    const reportCourt = courts.find((court) => court.id === reportCourtId)
+    if (!reportCourt) return 0
+    return isWeekendDate(staffDate) ? reportCourt.weekendRate : reportCourt.weekdayRate
+  }
+  const demoPendingRequest: DemoRequest = {
+    reference: 'MPC-1002',
+    date: staffDate,
+    playerName: 'Mia Santos',
+    mobile: '09185550142',
+    slots: [{ courtId: 2, hour: 9, rate: reportHourlyRate(2) }],
+    paddles: demoPendingEquipment.paddles,
+    extras: {
+      ballPacks: demoPendingEquipment.ballPacks,
+      trainingKitSlots: demoPendingEquipment.trainingKitSlots,
+      ballMachineSlots: demoPendingEquipment.ballMachineSlots,
+    },
+    total:
+      reportHourlyRate(2) +
+      demoPendingEquipment.paddles * inventorySettings.paddles.rate +
+      demoPendingEquipment.ballPacks * inventorySettings.ballPacks.rate +
+      demoPendingEquipment.trainingKitSlots.length * inventorySettings.trainingKits.rate +
+      demoPendingEquipment.ballMachineSlots.length * inventorySettings.ballMachines.rate,
+    status: demoPendingStatus,
+    equipmentHandoff: demoPendingEquipmentHandoff,
+  }
+  const baseSelectedStaffRequest = staffRequestDrawer
+    ? staffRequestDrawer.kind === 'demo'
+      ? demoPendingRequest
+      : requests.find((request) => request.reference === staffRequestDrawer.reference) ?? null
+    : null
+  const selectedRequestDraft =
+    staffRequestDrawer?.kind === 'saved'
+      ? staffRequestDraftOverrides[staffRequestDrawer.reference]
+      : undefined
+  const selectedStaffRequest = baseSelectedStaffRequest && selectedRequestDraft
+    ? { ...baseSelectedStaffRequest, ...selectedRequestDraft }
+    : baseSelectedStaffRequest
+  const selectedStaffRequestCourtTotal =
+    selectedStaffRequest?.slots.reduce((sum, slot) => sum + slot.rate, 0) ?? 0
+  const selectedStaffRequestEquipment = selectedStaffRequest
+    ? [
+        {
+          id: 'paddles' as const,
+          label: 'Rental paddle',
+          count: selectedStaffRequest.paddles,
+          unit: 'booking',
+          ...inventorySettings.paddles,
+        },
+        {
+          id: 'ballPacks' as const,
+          label: 'Ball pack',
+          count: selectedStaffRequest.extras?.ballPacks ?? 0,
+          unit: 'pack',
+          ...inventorySettings.ballPacks,
+        },
+        {
+          id: 'trainingKits' as const,
+          label: 'Training kit with cones and targets',
+          count: Math.max(
+            selectedStaffRequest.extras?.trainingKitSlots?.length ?? 0,
+            selectedStaffRequest.extras?.trainingKits ?? 0,
+          ),
+          unit: 'hour',
+          ...inventorySettings.trainingKits,
+        },
+        {
+          id: 'ballMachines' as const,
+          label: 'Ball machine',
+          count: Math.max(
+            selectedStaffRequest.extras?.ballMachineSlots?.length ?? 0,
+            selectedStaffRequest.extras?.ballMachines ?? 0,
+          ),
+          unit: 'hour',
+          ...inventorySettings.ballMachines,
+        },
+      ]
+    : []
+  const selectedStaffRequestCourtGroups = selectedStaffRequest?.slots.reduce<
+    { courtId: number; slots: BookingSlot[]; subtotal: number }[]
+  >((groups, slot) => {
+    const group = groups.find((item) => item.courtId === slot.courtId)
+    if (group) {
+      group.slots.push(slot)
+      group.subtotal += slot.rate
+    } else {
+      groups.push({ courtId: slot.courtId, slots: [slot], subtotal: slot.rate })
+    }
+    return groups
+  }, []) ?? []
+  const staffDemoReportBookings: StaffReportRecord[] = [
+    {
+      reference: 'MPC-1001',
+      playerName: 'Carlos Reyes',
+      status: 'Confirmed',
+      slots: [{ courtId: 1, hour: 8, rate: reportHourlyRate(1) }],
+      total: reportHourlyRate(1),
+    },
+    {
+      reference: 'MPC-1002',
+      playerName: 'Mia Santos',
+      status: demoPendingStatus,
+      slots: [{ courtId: 2, hour: 9, rate: reportHourlyRate(2) }],
+      total: demoPendingRequest.total,
+    },
+  ]
+  const staffReportBookings: StaffReportRecord[] = [
+    ...staffDemoReportBookings,
+    ...staffDayRequests,
+  ].sort((left, right) => (left.slots[0]?.hour ?? 0) - (right.slots[0]?.hour ?? 0))
+  const staffReportConfirmedBookings = staffReportBookings.filter(
+    (booking) => booking.status === 'Confirmed',
+  )
+  const staffReportConfirmedCourtHours = staffReportConfirmedBookings.reduce(
+    (sum, booking) => sum + booking.slots.length,
+    0,
+  )
+  const staffReportConfirmedValue = staffReportConfirmedBookings.reduce(
+    (sum, booking) => sum + booking.total,
+    0,
+  )
+  const staffReportRentalSales = staffReportConfirmedBookings.reduce((sum, booking) => {
+    const courtCharges = booking.slots.reduce((slotTotal, slot) => slotTotal + slot.rate, 0)
+    return sum + Math.max(0, booking.total - courtCharges)
+  }, 0)
+  const staffReportCheckedIn = visibleStaffSessions
+    .filter((session) => session.category !== 'Private')
+    .reduce(
+      (sum, session) =>
+        sum + session.participants.filter((participant) => participant.status === 'Checked in').length,
+      0,
+    )
+  const staffReportHoursByCourt = courts.map((court) => ({
+    ...court,
+    hours: staffReportConfirmedBookings.reduce(
+      (sum, booking) => sum + booking.slots.filter((slot) => slot.courtId === court.id).length,
+      0,
+    ),
+  }))
+  const staffReportHoursScale = Math.max(8, ...staffReportHoursByCourt.map((court) => court.hours))
+
+  function changeDate(nextDate: string) {
+    if (selected.length > 0) {
+      const shouldClear = window.confirm(
+        'Changing the date will remove all selected court times. Continue?',
+      )
+      if (!shouldClear) return
+      setSelected([])
+      setEquipment(emptyEquipmentSelection())
+      setHourlyEquipment(emptyHourlyEquipmentSelection())
+    }
+    setDate(nextDate)
+  }
+
+  function changeEquipmentQuantity(id: EquipmentKey, change: -1 | 1) {
+    const stock = equipmentOptions[id].stock
+    if (change > 0 && !inventorySettings[id].available) return
+    setEquipment((current) => ({
+      ...current,
+      [id]: Math.min(stock, Math.max(0, current[id] + change)),
+    }))
+  }
+
+  function removeSelectedSlot(slot: Pick<BookingSlot, 'courtId' | 'hour'>) {
+    setSelected((slots) => slots.filter((item) => !sameBookingSlot(item, slot)))
+    setHourlyEquipment((current) => ({
+      trainingKits: current.trainingKits.filter((item) => !sameBookingSlot(item, slot)),
+      ballMachines: current.ballMachines.filter((item) => !sameBookingSlot(item, slot)),
+    }))
+  }
+
+  function toggleSlot(hour: number) {
+    const activeCourt = currentCourt
+    if (!activeCourt) return
+
+    const alreadySelected = selected.some(
+      (slot) => slot.courtId === activeCourt.id && slot.hour === hour,
+    )
+    if (alreadySelected) {
+      removeSelectedSlot({ courtId: activeCourt.id, hour })
+      return
+    }
+
+    setSelected((slots) => [
+      ...slots,
+      {
+        courtId: activeCourt.id,
+        hour,
+        rate: isWeekend ? activeCourt.weekendRate : activeCourt.weekdayRate,
+      },
+    ])
+  }
+
+  function toggleHourlyEquipment(id: HourlyEquipmentKey, slot: BookingSlot) {
+    setHourlyEquipment((current) => {
+      const selectedSlots = current[id]
+      const alreadySelected = selectedSlots.some((item) => sameBookingSlot(item, slot))
+      if (alreadySelected) {
+        return {
+          ...current,
+          [id]: selectedSlots.filter((item) => !sameBookingSlot(item, slot)),
+        }
+      }
+
+      const isBookingSlotSelected = selected.some((item) => sameBookingSlot(item, slot))
+      const option = hourlyEquipmentOptions[id]
+      const equipmentInUse = selectedSlots.filter((item) => item.hour === slot.hour).length
+      if (
+        !isBookingSlotSelected ||
+        !inventorySettings[id].available ||
+        equipmentInUse >= option.stock
+      ) return current
+
+      return { ...current, [id]: [...selectedSlots, slot] }
+    })
+  }
+
+  function statusFor(hour: number): SlotStatus | 'selected' | 'closed' {
+    if (courtId === null) return 'available'
+
+    const savedRequest = requests.find(
+      (request) =>
+        request.date === date &&
+        (request.status === 'Pending' || request.status === 'Confirmed') &&
+        request.slots.some((slot) => slot.courtId === courtId && slot.hour === hour),
+    )
+    if (savedRequest) return savedRequest.status === 'Pending' ? 'pending' : 'booked'
+    if (
+      staffBlocks.some(
+        (block) =>
+          block.date === date &&
+          block.courtId === courtId &&
+          block.hour === hour,
+      )
+    ) {
+      return 'closed'
+    }
+    const activeCourt = courts.find((court) => court.id === courtId)
+    if (
+      activeCourt?.availabilityMode === 'closed' ||
+      (activeCourt?.availabilityMode === 'custom' &&
+        (hour < activeCourt.openHour || hour >= activeCourt.closeHour))
+    ) {
+      return 'closed'
+    }
+    if (selected.some((slot) => slot.courtId === courtId && slot.hour === hour)) {
+      return 'selected'
+    }
+    const isPast =
+      date === today &&
+      hour <= Number(
+        new Intl.DateTimeFormat('en-US', {
+          timeZone: 'Asia/Manila',
+          hour: 'numeric',
+          hourCycle: 'h23',
+        }).format(new Date()),
+      )
+    if (isPast) return 'closed'
+    return unavailable[courtId][hour] ?? 'available'
+  }
+
+  function submitRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (selected.length === 0) return
+
+    const reference = `MPC-${Date.now().toString().slice(-7)}`
+    const request: DemoRequest = {
+      reference,
+      date,
+      playerName: playerName.trim(),
+      mobile: mobile.trim(),
+      slots: [...selected],
+      paddles: equipment.paddles,
+      extras: {
+        ballPacks: equipment.ballPacks,
+        beginnerBundle: equipment.beginnerBundle,
+        trainingKitSlots: [...hourlyEquipment.trainingKits],
+        ballMachineSlots: [...hourlyEquipment.ballMachines],
+      },
+      total,
+      status: 'Pending',
+    }
+    const updatedRequests = [...requests, request]
+    saveRequests(updatedRequests)
+    setRequests(updatedRequests)
+    setConfirmation(request)
+    setSelected([])
+    setEquipment(emptyEquipmentSelection())
+    setHourlyEquipment(emptyHourlyEquipmentSelection())
+    setPlayerName('')
+    setMobile('')
+  }
+
+  function checkRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const normalizedMobile = lookupMobile.replace(/\D/g, '')
+    const request = getRequests().find(
+      (item) =>
+        item.reference.toLowerCase() === lookupReference.trim().toLowerCase() &&
+        item.mobile.replace(/\D/g, '') === normalizedMobile,
+    )
+    setLookupResult(request ?? null)
+  }
+
+  function changePage(nextPage: Page) {
+    setPage(nextPage)
+    setConfirmation(null)
+  }
+
+  function changePerspective(nextPerspective: Perspective) {
+    setPerspective(nextPerspective)
+    setPage(nextPerspective === 'staff' ? 'staff' : 'booking')
+    setConfirmation(null)
+    setShowStatusLookup(false)
+    setLookupResult(undefined)
+  }
+
+  function openStaffRequestDrawer(selection: StaffRequestSelection) {
+    sessionStorage.setItem(
+      staffRequestDrawerSessionKey,
+      selection.kind === 'demo' ? 'demo' : `saved:${selection.reference}`,
+    )
+    setStaffRequestDrawer(selection)
+  }
+
+  function closeStaffRequestDrawer() {
+    sessionStorage.removeItem(staffRequestDrawerSessionKey)
+    setStaffRequestDrawer(null)
+  }
+
+  function updateRequestStatus(reference: string, status: DemoRequest['status']) {
+    const updatedRequests = requests.map((request) =>
+      request.reference === reference ? { ...request, status } : request,
+    )
+    saveRequests(updatedRequests)
+    setRequests(updatedRequests)
+  }
+
+  function updateStaffRequestEquipment(
+    request: DemoRequest,
+    equipmentId: InventoryId,
+    change: 1 | -1,
+    targetSlot?: BookingSlot,
+  ): DemoRequest | null {
+    const rate = inventorySettings[equipmentId].rate
+    if (equipmentId === 'paddles') {
+      const paddles = request.paddles + change
+      if (paddles < 0) return null
+      return {
+        ...request,
+        paddles,
+        equipmentHandoff: { ...request.equipmentHandoff, paddles: undefined },
+        total: request.total + change * rate,
+      }
+    }
+
+    if (equipmentId === 'ballPacks') {
+      const ballPacks = (request.extras?.ballPacks ?? 0) + change
+      if (ballPacks < 0) return null
+      return {
+        ...request,
+        extras: { ...request.extras, ballPacks },
+        equipmentHandoff: { ...request.equipmentHandoff, ballPacks: undefined },
+        total: request.total + change * rate,
+      }
+    }
+
+    const isTrainingKit = equipmentId === 'trainingKits'
+    const slotKey = isTrainingKit ? 'trainingKitSlots' : 'ballMachineSlots'
+    const quantityKey = isTrainingKit ? 'trainingKits' : 'ballMachines'
+    const slots = request.extras?.[slotKey] ?? []
+    const quantity = Math.max(slots.length, request.extras?.[quantityKey] ?? 0)
+    if (quantity + change < 0) return null
+
+    if (change > 0) {
+      const slot =
+        targetSlot ??
+        request.slots.find(
+          (bookingSlot) =>
+            !slots.some((assignedSlot) => sameBookingSlot(bookingSlot, assignedSlot)),
+        )
+      if (!slot || !request.slots.some((bookingSlot) => sameBookingSlot(bookingSlot, slot))) {
+        return null
+      }
+      if (slots.some((assignedSlot) => sameBookingSlot(assignedSlot, slot))) return null
+      return {
+        ...request,
+        extras: {
+          ...request.extras,
+          [slotKey]: [...slots, slot],
+          [quantityKey]: quantity + 1,
+        },
+        equipmentHandoff: { ...request.equipmentHandoff, [equipmentId]: undefined },
+        total: request.total + rate,
+      }
+    }
+
+    const slotToRemove = targetSlot ?? slots[slots.length - 1]
+    const updatedSlots = slotToRemove
+      ? slots.filter((slot) => !sameBookingSlot(slot, slotToRemove))
+      : slots
+    return {
+      ...request,
+      extras: {
+        ...request.extras,
+        [slotKey]: updatedSlots,
+        [quantityKey]: quantity - 1,
+      },
+      equipmentHandoff: { ...request.equipmentHandoff, [equipmentId]: undefined },
+      total: request.total - rate,
+    }
+  }
+
+  function adjustStaffRequestEquipment(
+    equipmentId: InventoryId,
+    change: 1 | -1,
+    targetSlot?: BookingSlot,
+  ) {
+    if (!selectedStaffRequest || !staffRequestDrawer) return
+
+    const equipmentOption = selectedStaffRequestEquipment.find((item) => item.id === equipmentId)
+    if (!equipmentOption) return
+    if (
+      change > 0 &&
+      (!equipmentOption.available || equipmentOption.count >= equipmentOption.stock)
+    ) {
+      return
+    }
+
+    const updatedRequest = updateStaffRequestEquipment(
+      selectedStaffRequest,
+      equipmentId,
+      change,
+      targetSlot,
+    )
+    if (!updatedRequest) return
+
+    if (staffRequestDrawer.kind === 'demo') {
+      setDemoPendingEquipment({
+        paddles: updatedRequest.paddles,
+        ballPacks: updatedRequest.extras?.ballPacks ?? 0,
+        trainingKitSlots: updatedRequest.extras?.trainingKitSlots ?? [],
+        ballMachineSlots: updatedRequest.extras?.ballMachineSlots ?? [],
+      })
+      setDemoPendingEquipmentHandoff(updatedRequest.equipmentHandoff ?? {})
+      return
+    }
+
+    setStaffRequestDraftOverrides((current) => ({
+        ...current,
+        [staffRequestDrawer.reference]: {
+          paddles: updatedRequest.paddles,
+          extras: updatedRequest.extras,
+          equipmentHandoff: updatedRequest.equipmentHandoff,
+          total: updatedRequest.total,
+        },
+      }))
+  }
+
+  function markStaffRequestEquipment(equipmentId: InventoryId) {
+    if (!selectedStaffRequest || !staffRequestDrawer) return
+    const status =
+      selectedStaffRequest.equipmentHandoff?.[equipmentId] === 'Issued'
+        ? 'Returned'
+        : 'Issued'
+    const updatedRequest: DemoRequest = {
+      ...selectedStaffRequest,
+      equipmentHandoff: {
+        ...selectedStaffRequest.equipmentHandoff,
+        [equipmentId]: status,
+      },
+    }
+
+    if (staffRequestDrawer.kind === 'demo') {
+      setDemoPendingEquipmentHandoff(updatedRequest.equipmentHandoff ?? {})
+      return
+    }
+
+    setStaffRequestDraftOverrides((current) => ({
+      ...current,
+      [staffRequestDrawer.reference]: {
+        paddles: updatedRequest.paddles,
+        extras: updatedRequest.extras,
+        equipmentHandoff: updatedRequest.equipmentHandoff,
+        total: updatedRequest.total,
+      },
+    }))
+  }
+
+  function resolveStaffRequest(status: 'Confirmed' | 'Declined') {
+    if (!staffRequestDrawer) return
+    if (staffRequestDrawer.kind === 'demo') {
+      setDemoPendingStatus(status)
+    } else {
+      const updatedRequests = requests.map((request) =>
+        request.reference === staffRequestDrawer.reference
+          ? status === 'Confirmed' && selectedStaffRequest
+            ? { ...selectedStaffRequest, status }
+            : { ...request, status }
+          : request,
+      )
+      saveRequests(updatedRequests)
+      setRequests(updatedRequests)
+      setStaffRequestDraftOverrides((current) => {
+        const remaining = { ...current }
+        delete remaining[staffRequestDrawer.reference]
+        return remaining
+      })
+    }
+    closeStaffRequestDrawer()
+  }
+
+  function saveVenueProfileForm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const profile: VenueProfile = {
+      ...venueProfileDraft,
+      name: venueProfileDraft.name.trim(),
+      initials: venueProfileDraft.initials.trim().slice(0, 4).toUpperCase(),
+      location: venueProfileDraft.location.trim(),
+      bookingLink: venueProfileDraft.bookingLink.trim(),
+      description: venueProfileDraft.description.trim(),
+    }
+
+    if (!profile.name || !profile.initials || !profile.location || !profile.bookingLink || !profile.description) {
+      setVenueProfileError('Complete the venue name, initials, location, booking link, and description.')
+      return
+    }
+
+    saveVenueProfile(profile)
+    setVenueProfile(profile)
+    setVenueProfileDraft(profile)
+    setVenueProfileError('')
+  }
+
+  function updateCourtAvailability(courtIdValue: number, availabilityMode: Court['availabilityMode']) {
+    const updatedCourts = courts.map((court) =>
+      court.id === courtIdValue ? { ...court, availabilityMode } : court,
+    )
+    saveCourtSettings(updatedCourts)
+    setCourtSettings(updatedCourts)
+    reconcileCourtSelections(updatedCourts)
+    setCourtSettingsErrors((current) => ({ ...current, [courtIdValue]: '' }))
+  }
+
+  function updateCourtHours(
+    courtIdValue: number,
+    field: 'openHour' | 'closeHour',
+    value: number,
+  ) {
+    const updatedCourts = courts.map((court) => {
+      if (court.id !== courtIdValue) return court
+      const updatedCourt = { ...court, [field]: value }
+      if (updatedCourt.openHour >= updatedCourt.closeHour) return court
+      return updatedCourt
+    })
+    const court = updatedCourts.find((item) => item.id === courtIdValue)
+    const wasSaved = court?.[field] === value
+    if (!wasSaved) {
+      setCourtSettingsErrors((current) => ({
+        ...current,
+        [courtIdValue]: 'Closing time must be later than opening time.',
+      }))
+      return
+    }
+    saveCourtSettings(updatedCourts)
+    setCourtSettings(updatedCourts)
+    reconcileCourtSelections(updatedCourts)
+    setCourtSettingsErrors((current) => ({ ...current, [courtIdValue]: '' }))
+  }
+
+  function reconcileCourtSelections(updatedCourts: Court[]) {
+    setSelected((current) => current.filter((slot) => isSlotAllowedByCourtSettings(slot, updatedCourts)))
+    setHourlyEquipment((current) => ({
+      trainingKits: current.trainingKits.filter((slot) => isSlotAllowedByCourtSettings(slot, updatedCourts)),
+      ballMachines: current.ballMachines.filter((slot) => isSlotAllowedByCourtSettings(slot, updatedCourts)),
+    }))
+  }
+
+  function saveCourtRates(event: FormEvent<HTMLFormElement>, courtIdValue: number) {
+    event.preventDefault()
+    const formData = new FormData(event.currentTarget)
+    const weekdayRate = Number(formData.get('weekdayRate'))
+    const weekendRate = Number(formData.get('weekendRate'))
+    if (
+      !Number.isInteger(weekdayRate) ||
+      weekdayRate < 0 ||
+      !Number.isInteger(weekendRate) ||
+      weekendRate < 0
+    ) {
+      setCourtSettingsErrors((current) => ({
+        ...current,
+        [courtIdValue]: 'Rates must be non-negative whole numbers.',
+      }))
+      return
+    }
+
+    const updatedCourts = courts.map((court) =>
+      court.id === courtIdValue ? { ...court, weekdayRate, weekendRate } : court,
+    )
+    saveCourtSettings(updatedCourts)
+    setCourtSettings(updatedCourts)
+    setCourtSettingsErrors((current) => ({ ...current, [courtIdValue]: '' }))
+  }
+
+  function updateInventoryDraft(id: InventoryId, field: InventoryField, value: string) {
+    setInventoryDrafts((current) => ({
+      ...current,
+      [id]: { ...current[id], [field]: value },
+    }))
+  }
+
+  function saveInventoryField(id: InventoryId, field: InventoryField) {
+    const value = Number(inventoryDrafts[id][field])
+    if (!Number.isInteger(value) || value < 0) {
+      setInventoryErrors((current) => ({ ...current, [id]: 'Enter a non-negative whole number.' }))
+      return
+    }
+
+    const updatedSettings: InventorySettings = {
+      ...inventorySettings,
+      [id]: { ...inventorySettings[id], [field]: value },
+    }
+    saveInventorySettings(updatedSettings)
+    setInventorySettings(updatedSettings)
+    reconcileInventorySelections(updatedSettings)
+    setInventoryDrafts((current) => ({
+      ...current,
+      [id]: { ...current[id], [field]: String(value) },
+    }))
+    setInventoryErrors((current) => ({ ...current, [id]: '' }))
+  }
+
+  function updateInventoryAvailability(id: InventoryId, available: boolean) {
+    const updatedSettings: InventorySettings = {
+      ...inventorySettings,
+      [id]: { ...inventorySettings[id], available },
+    }
+    saveInventorySettings(updatedSettings)
+    setInventorySettings(updatedSettings)
+    reconcileInventorySelections(updatedSettings)
+  }
+
+  function reconcileInventorySelections(settings: InventorySettings) {
+    setEquipment((current) => ({
+      ...current,
+      paddles: settings.paddles.available ? Math.min(current.paddles, settings.paddles.stock) : 0,
+      ballPacks: settings.ballPacks.available ? Math.min(current.ballPacks, settings.ballPacks.stock) : 0,
+    }))
+    setHourlyEquipment((current) => ({
+      trainingKits: settings.trainingKits.available
+        ? trimSlotsToStock(current.trainingKits, settings.trainingKits.stock)
+        : [],
+      ballMachines: settings.ballMachines.available
+        ? trimSlotsToStock(current.ballMachines, settings.ballMachines.stock)
+        : [],
+    }))
+  }
+
+  function openStaffDialog(
+    dialog: 'booking' | 'block' | 'requests',
+    bookingPreset?: { courtId: number; hour: number },
+  ) {
+    setStaffActionError('')
+    if (dialog === 'booking') {
+      const preset = bookingPreset ?? { courtId: 1, hour: 8 }
+      setStaffBookingCourtId(preset.courtId)
+      setStaffBookingDate(staffDate)
+      setStaffBookingHours(
+        getStaffSlotStatus(staffDate, preset.courtId, preset.hour) === 'available'
+          ? [preset.hour]
+          : [],
+      )
+    }
+    if (dialog === 'block') {
+      setStaffBlockStartHour(12)
+      setStaffBlockEndHour(14)
+    }
+    setStaffDialog(dialog)
+  }
+
+  function getStaffSlotStatus(
+    dateValue: string,
+    courtIdValue: number,
+    hourValue: number,
+  ): SlotStatus | 'closed' {
+    const court = courts.find((item) => item.id === courtIdValue)
+    if (
+      !court ||
+      court.availabilityMode === 'closed' ||
+      (court.availabilityMode === 'custom' &&
+        (hourValue < court.openHour || hourValue >= court.closeHour))
+    ) {
+      return 'closed'
+    }
+
+    const savedBooking = requests.find(
+      (request) =>
+        request.date === dateValue &&
+        (request.status === 'Pending' || request.status === 'Confirmed') &&
+        request.slots.some((slot) => slot.courtId === courtIdValue && slot.hour === hourValue),
+    )
+    if (savedBooking) return savedBooking.status === 'Pending' ? 'pending' : 'booked'
+
+    const timeBlock = staffBlocks.some(
+      (block) =>
+        block.date === dateValue &&
+        block.courtId === courtIdValue &&
+        block.hour === hourValue,
+    )
+    if (timeBlock) return 'closed'
+
+    const occupiedBySession = staffSessions.some(
+      (session) =>
+        (!session.date || session.date === dateValue) &&
+        session.courtId === courtIdValue &&
+        hourValue >= session.startHour &&
+        hourValue < session.endHour,
+    )
+    if (occupiedBySession) return 'booked'
+
+    if (dateValue === staffDate) {
+      const demoBooking = staffDemoEvents.find(
+        (booking) =>
+          booking.courtId === courtIdValue &&
+          booking.hour === hourValue &&
+          (booking.id !== 'demo-pending' || demoPendingStatus !== 'Declined'),
+      )
+      if (demoBooking) {
+        return demoBooking.id === 'demo-pending' && demoPendingStatus === 'Pending'
+          ? 'pending'
+          : 'booked'
+      }
+
+      const unavailableStatus = unavailable[courtIdValue]?.[hourValue]
+      if (unavailableStatus) return unavailableStatus
+    }
+
+    return 'available'
+  }
+
+  function toggleStaffBookingHour(hourValue: number) {
+    if (getStaffSlotStatus(staffBookingDate, staffBookingCourtId, hourValue) !== 'available') return
+    setStaffBookingHours((current) =>
+      current.includes(hourValue)
+        ? current.filter((hour) => hour !== hourValue)
+        : [...current, hourValue].sort((left, right) => left - right),
+    )
+  }
+
+  function addStaffBooking(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const formData = new FormData(event.currentTarget)
+    const dateValue = String(formData.get('date') ?? '')
+    const playerNameValue = String(formData.get('playerName') ?? '').trim()
+    const mobileValue = String(formData.get('mobile') ?? '').trim()
+    const courtIdValue = Number(formData.get('courtId'))
+    const sourceValue = formData.get('source')
+    const court = courts.find((item) => item.id === courtIdValue)
+
+    if (
+      !dateValue ||
+      !playerNameValue ||
+      !mobileValue ||
+      !court ||
+      !['Walk-in', 'Phone', 'Facebook', 'Other'].includes(String(sourceValue)) ||
+      staffBookingHours.length === 0
+    ) {
+      setStaffActionError('Enter the player details and choose at least one valid time slot.')
+      return
+    }
+
+    if (
+      staffBookingHours.some(
+        (hour) => getStaffSlotStatus(dateValue, court.id, hour) !== 'available',
+      )
+    ) {
+      setStaffActionError('One or more selected times are no longer available. Review your selection.')
+      return
+    }
+
+    const rate = isWeekendDate(dateValue) ? court.weekendRate : court.weekdayRate
+    const request: DemoRequest = {
+      reference: `MPC-${Date.now().toString().slice(-7)}`,
+      date: dateValue,
+      playerName: playerNameValue,
+      mobile: mobileValue,
+      slots: staffBookingHours.map((hour) => ({ courtId: court.id, hour, rate })),
+      paddles: 0,
+      total: rate * staffBookingHours.length,
+      status: 'Confirmed',
+      source: sourceValue as DemoRequest['source'],
+    }
+    const updatedRequests = [...requests, request]
+    saveRequests(updatedRequests)
+    setRequests(updatedRequests)
+    setStaffDate(dateValue)
+    setStaffBookingHours([])
+    setStaffDialog(null)
+  }
+
+  function addStaffBlock(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const formData = new FormData(event.currentTarget)
+    const dateValue = String(formData.get('date') ?? '')
+    const courtIdValue = Number(formData.get('courtId'))
+    const startHourValue = Number(formData.get('startHour'))
+    const endHourValue = Number(formData.get('endHour'))
+    const reason = String(formData.get('reason') ?? '').trim()
+    const court = courts.find((item) => item.id === courtIdValue)
+
+    if (
+      !dateValue ||
+      !court ||
+      !Number.isInteger(startHourValue) ||
+      startHourValue < 0 ||
+      startHourValue > 23 ||
+      !Number.isInteger(endHourValue) ||
+      endHourValue < 1 ||
+      endHourValue > 24 ||
+      endHourValue <= startHourValue ||
+      !reason
+    ) {
+      setStaffActionError('Choose a valid date, court, time range, and reason for the block.')
+      return
+    }
+
+    const blockHours = Array.from(
+      { length: endHourValue - startHourValue },
+      (_, index) => startHourValue + index,
+    )
+    if (blockHours.some((hour) => getStaffSlotStatus(dateValue, court.id, hour) !== 'available')) {
+      setStaffActionError('The selected block overlaps an existing booking or unavailable time.')
+      return
+    }
+
+    const updatedBlocks = [
+      ...staffBlocks,
+      ...blockHours.map((hour) => ({
+        id: `block-${Date.now()}-${court.id}-${hour}`,
+        date: dateValue,
+        courtId: court.id,
+        hour,
+        reason,
+      })),
+    ]
+    saveStaffBlocks(updatedBlocks)
+    setStaffBlocks(updatedBlocks)
+    setStaffDate(dateValue)
+    setStaffDialog(null)
+  }
+
+  function updateStaffSession(
+    sessionId: string,
+    update: (session: StaffSession) => StaffSession,
+  ) {
+    const updatedSessions = staffSessions.map((session) =>
+      session.id === sessionId ? update(session) : session,
+    )
+    saveStaffSessions(updatedSessions)
+    setStaffSessions(updatedSessions)
+  }
+
+  function toggleStaffParticipantCheckIn(sessionId: string, participantId: string) {
+    updateStaffSession(sessionId, (session) => ({
+      ...session,
+      participants: session.participants.map((participant) =>
+        participant.id === participantId
+          ? {
+              ...participant,
+              status: participant.status === 'Checked in' ? 'Confirmed' : 'Checked in',
+            }
+          : participant,
+      ),
+    }))
+  }
+
+  function freeStaffSessionSpot(sessionId: string, participantId: string) {
+    updateStaffSession(sessionId, (session) => ({
+      ...session,
+      participants: session.participants.filter((participant) => participant.id !== participantId),
+    }))
+  }
+
+  function toggleStaffSessionForm() {
+    setStaffSessionError('')
+    if (!showAddSessionForm) {
+      setStaffSessionDraft({ capacity: 8, startHour: 20, endHour: 22 })
+    }
+    setShowAddSessionForm(!showAddSessionForm)
+  }
+
+  function addStaffSession(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const formData = new FormData(event.currentTarget)
+    const categoryOptions: StaffSessionCategory[] = ['Open play', 'Clinic', 'Private']
+    const skillOptions: SkillLevel[] = ['All levels', 'Beginner', 'Intermediate', 'Advanced']
+    const category = categoryOptions.find((option) => option === formData.get('category'))
+    const skillLevel = skillOptions.find((option) => option === formData.get('skillLevel'))
+    const title = String(formData.get('title') ?? '').trim()
+    const courtIdValue = Number(formData.get('courtId'))
+    const capacity = Number(formData.get('capacity'))
+    const price = Number(formData.get('price'))
+    const startHour = Number(formData.get('startHour'))
+    const endHour = Number(formData.get('endHour'))
+    const court = courts.find((item) => item.id === courtIdValue)
+
+    if (
+      !category ||
+      !skillLevel ||
+      !title ||
+      !court ||
+      !Number.isInteger(capacity) ||
+      capacity < 1 ||
+      !Number.isInteger(price) ||
+      price < 0 ||
+      !Number.isInteger(startHour) ||
+      startHour < 0 ||
+      startHour > 23 ||
+      !Number.isInteger(endHour) ||
+      endHour < 1 ||
+      endHour > 24
+    ) {
+      setStaffSessionError('Complete the session details with valid capacity, price, court, and times.')
+      return
+    }
+
+    if (endHour <= startHour) {
+      setStaffSessionError('The end time must be later than the start time.')
+      return
+    }
+
+    const session: StaffSession = {
+      id: `session-${Date.now()}`,
+      date: staffDate,
+      category,
+      title,
+      courtId: court.id,
+      skillLevel,
+      capacity,
+      price,
+      startHour,
+      endHour,
+      participants: [],
+    }
+    const updatedSessions = [...staffSessions, session]
+    saveStaffSessions(updatedSessions)
+    setStaffSessions(updatedSessions)
+    setShowAddSessionForm(false)
+    setStaffSessionError('')
+  }
+
+  function jumpToStaffHour(hourValue: string) {
+    setStaffJumpHour(hourValue)
+    window.requestAnimationFrame(() => {
+      document.getElementById(`staff-time-${hourValue}`)?.scrollIntoView({
+        block: 'start',
+        behavior: 'smooth',
+      })
+    })
+  }
+
+  const lookupResultContent = lookupResult === undefined ? null : lookupResult ? (
+    <div className="lookup-result" aria-live="polite">
+      <div className="result-heading">
+        <div><p className="eyebrow">REQUEST STATUS</p><h2>{lookupResult.reference}</h2></div>
+        <span className={`request-status status-${lookupResult.status.toLowerCase()}`}>{lookupResult.status}</span>
+      </div>
+      <p>{formatDate(lookupResult.date)} · {lookupResult.slots.length} court hour{lookupResult.slots.length === 1 ? '' : 's'}</p>
+      <strong className="result-total">{formatMoney(lookupResult.total)} quoted total</strong>
+      <ul className="lookup-slots">
+        {lookupResult.slots.map((slot) => (
+          <li key={`${slot.courtId}-${slot.hour}`}>
+            <span>{courts.find((court) => court.id === slot.courtId)?.name} · {formatHour(slot.hour)}</span>
+            <strong>{formatMoney(slot.rate)}</strong>
+          </li>
+        ))}
+      </ul>
+      {getEquipmentSummary(lookupResult).length > 0 && (
+        <ul className="lookup-equipment">
+          {getEquipmentSummary(lookupResult).map((item) => <li key={item}>{item}</li>)}
+        </ul>
+      )}
+    </div>
+  ) : (
+    <p className="lookup-error" role="status">We couldn’t find a request matching those details.</p>
+  )
+
+  const statusLookupPanel = (
+    <section className="status-lookup-panel" id="status-lookup-panel" aria-label="Check booking status">
+      <form className="inline-status-form" onSubmit={checkRequest}>
+        <label className="inline-status-field" htmlFor="lookup-reference">
+          <span>BOOKING REFERENCE</span>
+          <input
+            id="lookup-reference"
+            required
+            placeholder="e.g. MPC-1234567"
+            value={lookupReference}
+            onChange={(event) => setLookupReference(event.target.value)}
+          />
+        </label>
+        <label className="inline-status-field" htmlFor="lookup-mobile">
+          <span>MOBILE NUMBER</span>
+          <input
+            id="lookup-mobile"
+            type="tel"
+            required
+            placeholder="09XXXXXXXXX"
+            value={lookupMobile}
+            onChange={(event) => setLookupMobile(event.target.value)}
+          />
+        </label>
+        <button className="button button-primary inline-status-button" type="submit">Check status</button>
+      </form>
+      {lookupResultContent}
+    </section>
+  )
+
+  return (
+    <div className="app-shell">
+      <header className={perspective === 'player' ? 'site-header player-header' : 'site-header'}>
+        <button className="brand" type="button" onClick={() => changePerspective('player')}>
+          <span className="brand-mark" aria-hidden="true">{venueProfile.initials}</span>
+          <span className="brand-copy">
+            <strong>{venueProfile.name}</strong>
+            <small>{venueProfile.location}</small>
+          </span>
+        </button>
+        <div className="header-actions">
+          <span className="demo-view-label">DEMO VIEW</span>
+          <div className="view-switch" role="group" aria-label="Switch demo perspective">
+            <button
+              type="button"
+              aria-pressed={perspective === 'player'}
+              className={perspective === 'player' ? 'view-switch-active' : ''}
+              onClick={() => changePerspective('player')}
+            >
+              Player
+            </button>
+            <button
+              type="button"
+              aria-pressed={perspective === 'staff'}
+              className={perspective === 'staff' ? 'view-switch-active' : ''}
+              onClick={() => changePerspective('staff')}
+            >
+              Staff
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className={perspective === 'player' ? 'player-main' : 'staff-main'}>
+        {perspective === 'player' && (
+          <>
+            <section className="intro">
+              <div className="hero-content">
+                <p className="eyebrow">RESERVE YOUR COURT</p>
+                <h1>Book a court or join Open Play</h1>
+                <p className="intro-copy">
+                  Choose your date and time for private play, or book a spot in a group session at your skill level.
+                </p>
+                <p className="hero-note">{venueProfile.description} · {venueProfile.bookingLink}</p>
+              </div>
+            </section>
+            <div className="player-tabs">
+              <nav className="main-nav" aria-label="Player navigation">
+                <button
+                  type="button"
+                  className={page === 'booking' ? 'nav-link active' : 'nav-link'}
+                  onClick={() => changePage('booking')}
+                >
+                  Book a court
+                </button>
+                {venueProfile.showOpenPlay && (
+                  <button
+                    type="button"
+                    className={page === 'open-play' ? 'nav-link active' : 'nav-link'}
+                    onClick={() => changePage('open-play')}
+                  >
+                    Open Play
+                  </button>
+                )}
+                {venueProfile.showCoaching && (
+                  <button
+                    type="button"
+                    className={page === 'coaching' ? 'nav-link active' : 'nav-link'}
+                    onClick={() => changePage('coaching')}
+                  >
+                    Coaching
+                  </button>
+                )}
+              </nav>
+              <button
+                className="header-request-link"
+                type="button"
+                aria-expanded={showStatusLookup}
+                aria-controls={showStatusLookup ? 'status-lookup-panel' : undefined}
+                onClick={() => {
+                  setLookupResult(undefined)
+                  setShowStatusLookup((isOpen) => !isOpen)
+                }}
+              >
+                Check booking status
+              </button>
+            </div>
+          </>
+        )}
+
+        {showStatusLookup && (page === 'open-play' || page === 'coaching') && statusLookupPanel}
+
+        {page === 'staff' && (
+          <section className="staff-page">
+            <div className="staff-banner">
+              <div className="staff-banner-content">
+                <div>
+                  <p className="eyebrow">STAFF WORKSPACE</p>
+                  <h1>Club operations</h1>
+                  <p>Manage bookings, court availability, and daily performance.</p>
+                </div>
+                <div className="staff-toolbar-actions">
+                  <button type="button" className="staff-action-secondary" onClick={() => openStaffDialog('block')}>
+                    Block time
+                  </button>
+                  <button type="button" className="staff-action-primary" onClick={() => openStaffDialog('booking')}>
+                    <span aria-hidden="true">+</span> Add booking
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="staff-content">
+              <nav className="staff-tabs" role="tablist" aria-label="Staff workspace">
+                {(['Calendar', 'Sessions', 'Court settings', 'Reports'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    aria-selected={staffTab === tab}
+                    className={staffTab === tab ? 'staff-tab-active' : ''}
+                    onClick={() => setStaffTab(tab)}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </nav>
+
+              {staffTab === 'Calendar' && (
+                <>
+                  <section className="staff-calendar-toolbar" aria-label="Calendar controls">
+                    <div className="staff-date-heading">
+                      <h2>{formatDate(staffDate)}</h2>
+                      <p>Selected date · Cebu local time (UTC+8)</p>
+                    </div>
+                    <div className="staff-calendar-controls">
+                      <div className="staff-mode-switch" role="group" aria-label="Calendar layout">
+                        {(['Agenda', 'Grid'] as const).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            aria-pressed={staffCalendarMode === mode}
+                            className={staffCalendarMode === mode ? 'staff-mode-active' : ''}
+                            onClick={() => {
+                              setStaffCalendarMode(mode)
+                              if (mode === 'Grid') jumpToStaffHour('13')
+                            }}
+                          >
+                            {mode}
+                          </button>
+                        ))}
+                      </div>
+                      <label className="staff-jump-control">
+                        <span>Jump to</span>
+                        <select value={staffJumpHour} onChange={(event) => jumpToStaffHour(event.target.value)}>
+                          {Array.from({ length: 24 }, (_, hour) => (
+                            <option key={hour} value={hour}>{formatClockTime(hour)}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="staff-date-control" aria-label="Schedule date">
+                        <span aria-hidden="true">▣</span>
+                        <input
+                          type="date"
+                          value={staffDate}
+                          required
+                          onChange={(event) => {
+                            if (event.target.value) setStaffDate(event.target.value)
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </section>
+
+                  <div className="staff-pending-banner">
+                    <span className="staff-pending-count">{staffPendingCount}</span>
+                    <strong>{staffPendingCount === 1 ? 'Pending request' : 'Pending requests'}</strong>
+                    <button
+                      type="button"
+                      aria-expanded={showStaffPendingRequests}
+                      aria-label={showStaffPendingRequests ? 'Hide pending requests' : 'View pending requests'}
+                      onClick={() => setShowStaffPendingRequests((current) => !current)}
+                    >
+                      View requests
+                    </button>
+                  </div>
+
+                  {showStaffPendingRequests && (
+                    <div className="staff-pending-requests" aria-label="Pending booking requests">
+                      {demoPendingStatus === 'Pending' && (
+                        <article className="staff-pending-request">
+                          <div className="staff-pending-request-person">
+                            <small>MPC-1002</small>
+                            <strong>Mia Santos</strong>
+                            <small>1 court-hour · {formatMoney(demoPendingRequest.total)}</small>
+                          </div>
+                          <div className="staff-pending-request-slots">
+                            <span>Court 2 · {formatHour(9)}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="staff-pending-open-request"
+                            onClick={() => openStaffRequestDrawer({ kind: 'demo' })}
+                          >
+                            Open request
+                          </button>
+                        </article>
+                      )}
+                      {staffPendingRequests.map((request) => (
+                        <article className="staff-pending-request" key={request.reference}>
+                          <div className="staff-pending-request-person">
+                            <small>{request.reference}</small>
+                            <strong>{request.playerName}</strong>
+                            <small>
+                              {request.slots.length} court-hour{request.slots.length === 1 ? '' : 's'} ·{' '}
+                              {formatMoney(request.total)}
+                            </small>
+                          </div>
+                          <div className="staff-pending-request-slots">
+                            {request.slots.map((slot) => (
+                              <span key={`${slot.courtId}-${slot.hour}`}>
+                                {courts.find((court) => court.id === slot.courtId)?.name ?? 'Court'} ·{' '}
+                                {formatHour(slot.hour)}
+                              </span>
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            className="staff-pending-open-request"
+                            onClick={() =>
+                              openStaffRequestDrawer({ kind: 'saved', reference: request.reference })
+                            }
+                          >
+                            Open request
+                          </button>
+                        </article>
+                      ))}
+                      {staffPendingCount === 0 && (
+                        <p className="staff-pending-empty">No pending requests for this date.</p>
+                      )}
+                    </div>
+                  )}
+
+                  {staffCalendarMode === 'Agenda' ? (
+                    <section className="staff-agenda" aria-label="Daily agenda">
+                      {Array.from(new Set(staffCalendarEvents.map((item) => item.hour)))
+                        .sort((left, right) => left - right)
+                        .map((hour) => (
+                          <div className="staff-agenda-hour" id={`staff-time-${hour}`} key={hour}>
+                            <time>{formatClockTime(hour)}</time>
+                            <div className="staff-agenda-events">
+                              {staffCalendarEvents.filter((item) => item.hour === hour).map((item) => (
+                                <article
+                                  className={`staff-agenda-event agenda-${item.kind} ${item.status ? `agenda-${item.status.toLowerCase()}` : ''}`}
+                                  key={item.id}
+                                >
+                                  <span className="agenda-court">
+                                    {courts.find((court) => court.id === item.courtId)?.name}
+                                  </span>
+                                  <span className="agenda-description">
+                                    <strong>{item.title}</strong>
+                                    <small>{item.detail}</small>
+                                  </span>
+                                  <time>{formatHour(hour)}</time>
+                                </article>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                    </section>
+                  ) : (
+                    <section className="staff-grid-scroll" aria-label="Court availability grid">
+                      <div className="staff-calendar-grid">
+                        <div className="staff-grid-header">
+                          <span>TIME</span>
+                          {courts.map((court) => <strong key={court.id}>{court.name}</strong>)}
+                        </div>
+                        {Array.from({ length: 24 }, (_, index) => index).map((hour) => (
+                          <div className="staff-grid-row" id={`staff-time-${hour}`} key={hour}>
+                            <time>{formatClockTime(hour)}</time>
+                            {courts.map((court) => {
+                              const events = staffCalendarEvents.filter(
+                                (item) => item.hour === hour && item.courtId === court.id,
+                              )
+                              return (
+                                <div className="staff-grid-cell" key={court.id}>
+                                  {events.length > 0 ? events.map((item) => (
+                                    <article className={`staff-grid-event grid-${item.kind} ${item.status ? `grid-${item.status.toLowerCase()}` : ''}`} key={item.id}>
+                                      <div>
+                                        <span>{item.kind === 'session' ? 'SESSION' : item.kind === 'block' ? 'BLOCKED' : item.status?.toUpperCase()}</span>
+                                        <strong>{item.title}</strong>
+                                        <small>{item.gridDetail ?? item.detail}</small>
+                                      </div>
+                                    </article>
+                                  )) : (
+                                    <button
+                                      type="button"
+                                      className="staff-grid-available"
+                                      onClick={() => openStaffDialog('booking', { courtId: court.id, hour })}
+                                    >
+                                      Available
+                                    </button>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                </>
+              )}
+
+              {staffTab === 'Sessions' && (
+                <div className="staff-sessions-view">
+                  <section className="staff-sessions-date">
+                    <div>
+                      <h2>{formatDate(staffDate)}</h2>
+                      <p>Selected date · Cebu local time (UTC+8)</p>
+                    </div>
+                    <label aria-label="Sessions date">
+                      <span aria-hidden="true">▣</span>
+                      <input
+                        type="date"
+                        value={staffDate}
+                        onChange={(event) => setStaffDate(event.target.value)}
+                      />
+                    </label>
+                  </section>
+
+                  <div className="staff-sessions-heading">
+                    <div>
+                      <p className="eyebrow">OPEN PLAY AND COACHING</p>
+                      <h2>Sessions</h2>
+                    </div>
+                    <button type="button" className="staff-session-add" onClick={toggleStaffSessionForm}>
+                      {showAddSessionForm ? 'Close form' : '+ Add session'}
+                    </button>
+                  </div>
+
+                  <div className="staff-session-cards">
+                    {visibleStaffSessions.map((session) => {
+                      const reserved = session.participants.filter(
+                        (participant) => participant.status !== 'Waitlisted',
+                      ).length
+                      const confirmed = session.participants.filter(
+                        (participant) =>
+                          participant.status === 'Confirmed' || participant.status === 'Checked in',
+                      ).length
+                      const checkedIn = session.participants.filter(
+                        (participant) => participant.status === 'Checked in',
+                      ).length
+                      const waitlisted = session.participants.filter(
+                        (participant) => participant.status === 'Waitlisted',
+                      ).length
+
+                      return (
+                        <article className="staff-session-card" key={session.id}>
+                          <header className="staff-session-card-header">
+                            <div>
+                              <p className="staff-session-category">{session.category}</p>
+                              <h3>{session.title}</h3>
+                              <p className="staff-session-summary">
+                                {courts.find((court) => court.id === session.courtId)?.name} ·{' '}
+                                {formatClockTime(session.startHour)}–{formatClockTime(session.endHour)} ·{' '}
+                                {reserved} reserved · {confirmed} confirmed · {checkedIn} checked in · {waitlisted} waitlisted
+                              </p>
+                            </div>
+                            <strong>{formatMoney(session.price)}/person</strong>
+                          </header>
+
+                          <div className="staff-session-participants">
+                            {session.participants.length > 0 ? (
+                              session.participants.map((participant) => (
+                                <div className="staff-session-participant" key={participant.id}>
+                                  <div>
+                                    <strong>{participant.name}</strong>
+                                    <small>{participant.reference} · {participant.status.toLowerCase()}</small>
+                                  </div>
+                                  <div className="staff-session-participant-actions">
+                                    <button
+                                      type="button"
+                                      className={participant.status === 'Checked in' ? 'staff-checked-in' : undefined}
+                                      aria-pressed={participant.status === 'Checked in'}
+                                      disabled={participant.status === 'Waitlisted'}
+                                      onClick={() =>
+                                        toggleStaffParticipantCheckIn(session.id, participant.id)
+                                      }
+                                    >
+                                      {participant.status === 'Checked in' ? 'Arrived' : 'Check in'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="staff-free-spot"
+                                      onClick={() => freeStaffSessionSpot(session.id, participant.id)}
+                                    >
+                                      Free spot
+                                    </button>
+                                  </div>
+                                </div>
+                              ))
+                            ) : (
+                              <p className="staff-session-empty">
+                                No participants yet. New requests will appear here.
+                              </p>
+                            )}
+                          </div>
+                        </article>
+                      )
+                    })}
+                    {visibleStaffSessions.length === 0 && (
+                      <p className="staff-session-no-results">No sessions are scheduled for this date.</p>
+                    )}
+                  </div>
+
+                  {showAddSessionForm && (
+                    <form className="staff-session-form" onSubmit={addStaffSession}>
+                      <div className="staff-session-form-fields">
+                        <label>
+                          <span>Type</span>
+                          <select name="category" defaultValue="Open play">
+                            <option value="Open play">Open play</option>
+                            <option value="Clinic">Clinic</option>
+                            <option value="Private">Private lesson</option>
+                          </select>
+                        </label>
+                        <label>
+                          <span>Title</span>
+                          <input name="title" defaultValue="Evening Open Play" required />
+                        </label>
+                        <label>
+                          <span>Court</span>
+                          <select name="courtId" defaultValue="4">
+                            {courts.map((court) => <option key={court.id} value={court.id}>{court.name}</option>)}
+                          </select>
+                        </label>
+                        <label>
+                          <span>Skill level</span>
+                          <select name="skillLevel" defaultValue="Beginner">
+                            {(['All levels', 'Beginner', 'Intermediate', 'Advanced'] as const).map((level) => (
+                              <option key={level} value={level}>{level}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          <span>Capacity</span>
+                          <input
+                            type="number"
+                            name="capacity"
+                            min="1"
+                            step="1"
+                            value={staffSessionDraft.capacity}
+                            onChange={(event) => setStaffSessionDraft((current) => ({
+                              ...current,
+                              capacity: Number(event.target.value),
+                            }))}
+                          />
+                        </label>
+                        <label>
+                          <span>Price per person</span>
+                          <input type="number" name="price" min="0" step="1" defaultValue="200" />
+                        </label>
+                        <label>
+                          <span>Starts</span>
+                          <select
+                            name="startHour"
+                            value={staffSessionDraft.startHour}
+                            onChange={(event) => setStaffSessionDraft((current) => ({
+                              ...current,
+                              startHour: Number(event.target.value),
+                            }))}
+                          >
+                            {Array.from({ length: 24 }, (_, hour) => (
+                              <option key={hour} value={hour}>{formatClockTime(hour)}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          <span>Ends</span>
+                          <select
+                            name="endHour"
+                            value={staffSessionDraft.endHour}
+                            onChange={(event) => setStaffSessionDraft((current) => ({
+                              ...current,
+                              endHour: Number(event.target.value),
+                            }))}
+                          >
+                            {Array.from({ length: 24 }, (_, index) => {
+                              const hour = index + 1
+                              return <option key={hour} value={hour}>{formatClockTime(hour)}</option>
+                            })}
+                          </select>
+                        </label>
+                      </div>
+
+                      <div className="staff-session-form-summary">
+                        <span>Slots left: {Math.max(0, staffSessionDraft.capacity)}</span>
+                        {staffSessionDraft.endHour > staffSessionDraft.startHour ? (
+                          <span>
+                            {formatClockTime(staffSessionDraft.startHour)}–{formatClockTime(staffSessionDraft.endHour)} ·{' '}
+                            {staffSessionDraft.endHour - staffSessionDraft.startHour} hour
+                            {staffSessionDraft.endHour - staffSessionDraft.startHour === 1 ? '' : 's'}
+                          </span>
+                        ) : (
+                          <span>Choose an end time after the start time</span>
+                        )}
+                      </div>
+                      {staffSessionError && <p className="staff-session-error" role="alert">{staffSessionError}</p>}
+                      <button type="submit" className="staff-session-submit">Create session</button>
+                    </form>
+                  )}
+                </div>
+              )}
+
+              {staffTab === 'Court settings' && (
+                <div className="staff-court-settings-view">
+                  <section className="staff-sessions-date" aria-label="Court settings date">
+                    <div>
+                      <h2>{formatDate(staffDate)}</h2>
+                      <p>Selected date · Cebu local time (UTC+8)</p>
+                    </div>
+                    <label>
+                      <input
+                        aria-label="Schedule date"
+                        type="date"
+                        value={staffDate}
+                        onChange={(event) => setStaffDate(event.target.value)}
+                      />
+                    </label>
+                  </section>
+                  <section className="staff-venue-profile">
+                    <div className="staff-settings-section-title">
+                      <p className="eyebrow">PUBLIC INFORMATION</p>
+                      <h2>Venue profile</h2>
+                    </div>
+                    <form className="staff-venue-form" onSubmit={saveVenueProfileForm}>
+                      <div className="staff-venue-fields">
+                        <label>
+                          <span>Venue name</span>
+                          <input
+                            value={venueProfileDraft.name}
+                            onChange={(event) => {
+                              setVenueProfileDraft((current) => ({ ...current, name: event.target.value }))
+                              setVenueProfileError('')
+                            }}
+                            required
+                          />
+                        </label>
+                        <label>
+                          <span>Logo initials</span>
+                          <input
+                            value={venueProfileDraft.initials}
+                            maxLength={4}
+                            onChange={(event) => {
+                              setVenueProfileDraft((current) => ({ ...current, initials: event.target.value }))
+                              setVenueProfileError('')
+                            }}
+                            required
+                          />
+                        </label>
+                        <label>
+                          <span>Location</span>
+                          <input
+                            value={venueProfileDraft.location}
+                            onChange={(event) => {
+                              setVenueProfileDraft((current) => ({ ...current, location: event.target.value }))
+                              setVenueProfileError('')
+                            }}
+                            required
+                          />
+                        </label>
+                        <label>
+                          <span>Contact or booking link</span>
+                          <input
+                            value={venueProfileDraft.bookingLink}
+                            onChange={(event) => {
+                              setVenueProfileDraft((current) => ({ ...current, bookingLink: event.target.value }))
+                              setVenueProfileError('')
+                            }}
+                            required
+                          />
+                        </label>
+                      </div>
+                      <label className="staff-venue-description">
+                        <span>Booking instructions</span>
+                        <textarea
+                          value={venueProfileDraft.description}
+                          onChange={(event) => {
+                            setVenueProfileDraft((current) => ({ ...current, description: event.target.value }))
+                            setVenueProfileError('')
+                          }}
+                          required
+                        />
+                      </label>
+                      <div className="staff-venue-form-footer">
+                        <div className="staff-venue-visibility">
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={venueProfileDraft.showOpenPlay}
+                              onChange={(event) => setVenueProfileDraft((current) => ({
+                                ...current,
+                                showOpenPlay: event.target.checked,
+                              }))}
+                            />
+                            <span>Show Open Play</span>
+                          </label>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={venueProfileDraft.showCoaching}
+                              onChange={(event) => setVenueProfileDraft((current) => ({
+                                ...current,
+                                showCoaching: event.target.checked,
+                              }))}
+                            />
+                            <span>Show Coaching</span>
+                          </label>
+                        </div>
+                        <button type="submit" className="staff-settings-save-profile">Save venue profile</button>
+                      </div>
+                      {venueProfileError && <p className="staff-settings-error" role="alert">{venueProfileError}</p>}
+                    </form>
+                  </section>
+
+                  <section className="staff-settings-section">
+                    <div className="staff-settings-section-heading">
+                      <div>
+                        <p className="eyebrow">AVAILABILITY &amp; PRICING</p>
+                        <h2>Court settings</h2>
+                      </div>
+                      <p>Saved rates apply to new reservations. Existing quotes do not change.</p>
+                    </div>
+                    <div className="staff-court-settings-grid">
+                      {courts.map((court) => (
+                        <article className="staff-court-setting-card" key={court.id}>
+                          <header>
+                            <h3>{court.name}</h3>
+                            <span className={`staff-court-status court-status-${court.availabilityMode}`}>
+                              {court.availabilityMode === 'open' ? 'OPEN' : court.availabilityMode.toUpperCase()}
+                            </span>
+                          </header>
+                          <div className="staff-court-mode-options" role="group" aria-label={`${court.name} availability`}>
+                            {([
+                              { mode: 'open', label: 'Open 24 hours' },
+                              { mode: 'custom', label: 'Custom hours' },
+                              { mode: 'closed', label: 'Closed' },
+                            ] as const).map(({ mode, label }) => (
+                              <button
+                                type="button"
+                                key={mode}
+                                aria-pressed={court.availabilityMode === mode}
+                                className={court.availabilityMode === mode ? 'staff-court-mode-active' : ''}
+                                onClick={() => updateCourtAvailability(court.id, mode)}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                          {court.availabilityMode === 'custom' && (
+                            <div className="staff-court-custom-hours">
+                              <label>
+                                <span>Opens</span>
+                                <select
+                                  value={court.openHour}
+                                  onChange={(event) => updateCourtHours(court.id, 'openHour', Number(event.target.value))}
+                                >
+                                  {Array.from({ length: 24 }, (_, hour) => (
+                                    <option key={hour} value={hour}>{formatClockTime(hour)}</option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label>
+                                <span>Closes</span>
+                                <select
+                                  value={court.closeHour}
+                                  onChange={(event) => updateCourtHours(court.id, 'closeHour', Number(event.target.value))}
+                                >
+                                  {Array.from({ length: 24 }, (_, index) => {
+                                    const hour = index + 1
+                                    return <option key={hour} value={hour}>{formatClockTime(hour)}</option>
+                                  })}
+                                </select>
+                              </label>
+                            </div>
+                          )}
+                          <form className="staff-court-rate-form" onSubmit={(event) => saveCourtRates(event, court.id)}>
+                            <label>
+                              <span>Weekday rate (₱)</span>
+                              <input type="number" name="weekdayRate" min="0" step="1" defaultValue={court.weekdayRate} />
+                            </label>
+                            <label>
+                              <span>Weekend rate (₱)</span>
+                              <input type="number" name="weekendRate" min="0" step="1" defaultValue={court.weekendRate} />
+                            </label>
+                            <button type="submit">Save rates</button>
+                          </form>
+                          {courtSettingsErrors[court.id] && (
+                            <p className="staff-settings-error" role="alert">{courtSettingsErrors[court.id]}</p>
+                          )}
+                        </article>
+                      ))}
+                    </div>
+                  </section>
+
+                  <section className="staff-settings-section">
+                    <div className="staff-settings-section-heading">
+                      <div>
+                        <p className="eyebrow">SHARED INVENTORY</p>
+                        <h2>Equipment and extras</h2>
+                      </div>
+                      <p>Pending and confirmed bookings hold stock.</p>
+                    </div>
+                    <div className="staff-inventory-grid">
+                      {([
+                        { id: 'paddles', label: 'Rental paddle', priceLabel: 'Price per booking' },
+                        { id: 'ballPacks', label: 'Ball pack', priceLabel: 'Price per pack' },
+                        { id: 'trainingKits', label: 'Training kit with cones and targets', priceLabel: 'Price per hour' },
+                        { id: 'ballMachines', label: 'Ball machine', priceLabel: 'Price per hour' },
+                      ] as const).map(({ id, label, priceLabel }) => (
+                        <article className="staff-inventory-card" key={id}>
+                          <div className="staff-inventory-title">
+                            <strong>{label}</strong>
+                            <label className="staff-inventory-available">
+                              <input
+                                type="checkbox"
+                                checked={inventorySettings[id].available}
+                                onChange={(event) => updateInventoryAvailability(id, event.target.checked)}
+                              />
+                              <span>Available to book</span>
+                            </label>
+                          </div>
+                          <div className="staff-inventory-fields">
+                            <label>
+                              <span>{priceLabel} (₱)</span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="1"
+                                value={inventoryDrafts[id].rate}
+                                onChange={(event) => updateInventoryDraft(id, 'rate', event.target.value)}
+                                onBlur={() => saveInventoryField(id, 'rate')}
+                              />
+                            </label>
+                            <label>
+                              <span>Stock</span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="1"
+                                value={inventoryDrafts[id].stock}
+                                onChange={(event) => updateInventoryDraft(id, 'stock', event.target.value)}
+                                onBlur={() => saveInventoryField(id, 'stock')}
+                              />
+                            </label>
+                          </div>
+                          {inventoryErrors[id] && <p className="staff-settings-error" role="alert">{inventoryErrors[id]}</p>}
+                        </article>
+                      ))}
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              {staffTab === 'Reports' && (
+                <div className="staff-reports-view">
+                  <section className="staff-sessions-date" aria-label="Reports date">
+                    <div>
+                      <h2>{formatDate(staffDate)}</h2>
+                      <p>Selected date · Cebu local time (UTC+8)</p>
+                    </div>
+                    <label className="staff-report-date-picker">
+                      <input
+                        aria-label="Report date"
+                        type="date"
+                        value={staffDate}
+                        required
+                        onChange={(event) => {
+                          if (event.target.value) setStaffDate(event.target.value)
+                        }}
+                      />
+                    </label>
+                  </section>
+
+                  <div className="staff-reports-heading">
+                    <div>
+                      <p className="eyebrow">DAILY SNAPSHOT</p>
+                      <h2>Reports</h2>
+                    </div>
+                    <p>Each active reference is counted once. Values use saved slot prices.</p>
+                  </div>
+
+                  <div className="staff-report-metrics">
+                    <article>
+                      <span>Pending requests</span>
+                      <strong>{staffReportBookings.filter((booking) => booking.status === 'Pending').length}</strong>
+                      <small>booking references</small>
+                    </article>
+                    <article>
+                      <span>Confirmed bookings</span>
+                      <strong>{staffReportConfirmedBookings.length}</strong>
+                      <small>booking references</small>
+                    </article>
+                    <article>
+                      <span>Confirmed court-hours</span>
+                      <strong>{staffReportConfirmedCourtHours}</strong>
+                      <small>confirmed court slots</small>
+                    </article>
+                    <article className="staff-report-metric-highlight">
+                      <span>Confirmed booking value</span>
+                      <strong>{formatMoney(staffReportConfirmedValue)}</strong>
+                      <small>saved slot prices</small>
+                    </article>
+                    <article>
+                      <span>Payments received</span>
+                      <strong>{formatMoney(0)}</strong>
+                      <small>Cash and GCash</small>
+                    </article>
+                    <article>
+                      <span>Outstanding balances</span>
+                      <strong>{formatMoney(Math.max(0, staffReportConfirmedValue))}</strong>
+                      <small>confirmed bookings</small>
+                    </article>
+                    <article>
+                      <span>Rental and sales total</span>
+                      <strong>{formatMoney(staffReportRentalSales)}</strong>
+                      <small>quoted equipment value</small>
+                    </article>
+                    <article>
+                      <span>Open-play / clinic attendance</span>
+                      <strong>{staffReportCheckedIn}</strong>
+                      <small>checked-in participants</small>
+                    </article>
+                  </div>
+
+                  <section className="staff-report-panel">
+                    <div className="staff-report-panel-heading">
+                      <h3>Confirmed hours by court</h3>
+                      <span>{formatRateDate(staffDate)}</span>
+                    </div>
+                    <div className="staff-report-court-hours">
+                      {staffReportHoursByCourt.map((court) => (
+                        <div className="staff-report-court-row" key={court.id}>
+                          <strong>{court.name}</strong>
+                          <div
+                            className="staff-report-court-track"
+                            role="progressbar"
+                            aria-label={`${court.name} confirmed hours`}
+                            aria-valuemin={0}
+                            aria-valuemax={staffReportHoursScale}
+                            aria-valuenow={court.hours}
+                          >
+                            <span
+                              style={{
+                                width: `${Math.min(100, (court.hours / staffReportHoursScale) * 100)}%`,
+                              }}
+                            />
+                          </div>
+                          <span>{court.hours} {court.hours === 1 ? 'hour' : 'hours'}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+
+                  <section className="staff-report-panel">
+                    <div className="staff-report-panel-heading">
+                      <h3>Daily booking records</h3>
+                      <span>Includes declined and cancelled</span>
+                    </div>
+                    <div className="staff-report-booking-records">
+                      {staffReportBookings.map((booking) => (
+                        <article className="staff-report-booking-record" key={booking.reference}>
+                          <div>
+                            <strong>{booking.reference}</strong>
+                            <span>
+                              {booking.playerName} ·{' '}
+                              <span className={`staff-report-status report-status-${booking.status.toLowerCase()}`}>
+                                {booking.status}
+                              </span>
+                            </span>
+                            <small>
+                              {booking.slots.length} court hour{booking.slots.length === 1 ? '' : 's'} ·{' '}
+                              {booking.slots.map((slot) => `Court ${slot.courtId}`).join(', ')}
+                            </small>
+                          </div>
+                          <strong>{formatMoney(booking.total)}</strong>
+                        </article>
+                      ))}
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              <p className="staff-demo-note">
+                Demo staff workspace · Changes are stored in this browser only.
+              </p>
+            </div>
+
+            {staffDialog && (
+              <div
+                className="staff-dialog-backdrop"
+                onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) setStaffDialog(null)
+                }}
+              >
+                <section
+                  className={`staff-dialog ${staffDialog === 'booking' ? 'staff-booking-dialog' : 'staff-block-dialog'}`}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="staff-dialog-title"
+                >
+                  <div className="staff-dialog-heading">
+                    <div>
+                      <p className="eyebrow">
+                        {staffDialog === 'requests'
+                          ? 'ACTION NEEDED'
+                          : staffDialog === 'booking'
+                            ? 'NEW CONFIRMED BOOKING'
+                            : 'TEMPORARY CLOSURE'}
+                      </p>
+                      <h2 id="staff-dialog-title">
+                        {staffDialog === 'requests'
+                          ? 'Requests & bookings'
+                          : staffDialog === 'booking'
+                            ? 'Add booking'
+                            : 'Block time'}
+                      </h2>
+                    </div>
+                    <button type="button" aria-label="Close dialog" onClick={() => setStaffDialog(null)}>×</button>
+                  </div>
+
+                  {staffDialog === 'requests' ? (
+                    <div className="staff-dialog-requests">
+                      {demoPendingStatus === 'Pending' && (
+                        <article className="staff-dialog-request">
+                          <div><strong>Mia Santos</strong><small>MPC-1002 · Court 2 · {formatHour(9)}</small></div>
+                          <span className="request-status">Pending</span>
+                          <div className="staff-request-actions">
+                            <button type="button" className="staff-decline-button" onClick={() => setDemoPendingStatus('Declined')}>Decline</button>
+                            <button type="button" className="button button-primary staff-confirm-button" onClick={() => setDemoPendingStatus('Confirmed')}>Confirm</button>
+                          </div>
+                        </article>
+                      )}
+                      {staffPendingRequests.map((request) => (
+                        <article className="staff-dialog-request" key={request.reference}>
+                          <div>
+                            <strong>{request.playerName}</strong>
+                            <small>{request.reference} · {request.mobile}</small>
+                            <small>{request.slots.map((slot) => `${courts.find((court) => court.id === slot.courtId)?.name} · ${formatHour(slot.hour)}`).join(', ')}</small>
+                          </div>
+                          <span className="request-status">Pending</span>
+                          <div className="staff-request-actions">
+                            <button type="button" className="staff-decline-button" onClick={() => updateRequestStatus(request.reference, 'Declined')}>Decline</button>
+                            <button type="button" className="button button-primary staff-confirm-button" onClick={() => updateRequestStatus(request.reference, 'Confirmed')}>Confirm</button>
+                          </div>
+                        </article>
+                      ))}
+                      {staffPendingCount === 0 && <p className="staff-dialog-empty">No pending requests for this date.</p>}
+                      {staffConfirmedRequests.length > 0 && (
+                        <div className="staff-dialog-confirmed">
+                          <h3>Confirmed bookings</h3>
+                          {staffConfirmedRequests.map((request) => (
+                            <article key={request.reference}>
+                              <div>
+                                <strong>{request.playerName}</strong>
+                                <small>{request.reference} · {request.mobile}</small>
+                                <small>{request.slots.map((slot) => `${courts.find((court) => court.id === slot.courtId)?.name} · ${formatHour(slot.hour)}`).join(', ')}</small>
+                              </div>
+                              <strong>{formatMoney(request.total)}</strong>
+                              <button type="button" className="staff-decline-button" onClick={() => updateRequestStatus(request.reference, 'Cancelled')}>Cancel booking</button>
+                            </article>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <form
+                      className="staff-action-form"
+                      onSubmit={staffDialog === 'booking' ? addStaffBooking : addStaffBlock}
+                    >
+                      {staffDialog === 'booking' ? (
+                        <>
+                          <label>
+                            <span>Court</span>
+                            <select
+                              name="courtId"
+                              value={staffBookingCourtId}
+                              onChange={(event) => {
+                                setStaffBookingCourtId(Number(event.target.value))
+                                setStaffBookingHours([])
+                              }}
+                            >
+                              {courts.map((court) => (
+                                <option key={court.id} value={court.id}>{court.name}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label>
+                            <span>Date</span>
+                            <input
+                              type="date"
+                              name="date"
+                              value={staffBookingDate}
+                              required
+                              onChange={(event) => {
+                                if (event.target.value) {
+                                  setStaffBookingDate(event.target.value)
+                                  setStaffBookingHours([])
+                                }
+                              }}
+                            />
+                          </label>
+                          <label>
+                            <span>Player name</span>
+                            <input name="playerName" autoComplete="name" required />
+                          </label>
+                          <label>
+                            <span>Mobile number</span>
+                            <input name="mobile" type="tel" autoComplete="tel" required />
+                          </label>
+                          <label>
+                            <span>Source</span>
+                            <select name="source" defaultValue="Walk-in">
+                              <option>Walk-in</option>
+                              <option>Phone</option>
+                              <option>Facebook</option>
+                              <option>Other</option>
+                            </select>
+                          </label>
+                          <div className="staff-booking-slots">
+                            <div className="staff-booking-slots-heading">
+                              <span>Time slots</span>
+                              <strong>{staffBookingHours.length} selected</strong>
+                            </div>
+                            <div className="staff-booking-slots-grid" role="group" aria-label="Select booking time slots">
+                              {Array.from({ length: 24 }, (_, hour) => {
+                                const slotStatus = getStaffSlotStatus(
+                                  staffBookingDate,
+                                  staffBookingCourtId,
+                                  hour,
+                                )
+                                const isSelected = staffBookingHours.includes(hour)
+                                return (
+                                  <button
+                                    type="button"
+                                    key={hour}
+                                    className={isSelected
+                                      ? 'staff-booking-slot staff-booking-slot-selected'
+                                      : `staff-booking-slot staff-booking-slot-${slotStatus}`}
+                                    aria-pressed={isSelected}
+                                    disabled={slotStatus !== 'available' && !isSelected}
+                                    onClick={() => toggleStaffBookingHour(hour)}
+                                  >
+                                    {formatClockTime(hour)}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <label>
+                            <span>Court</span>
+                            <select name="courtId" defaultValue="4">
+                              {courts.map((court) => (
+                                <option key={court.id} value={court.id}>{court.name}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label>
+                            <span>Date</span>
+                            <input type="date" name="date" defaultValue={staffDate} required />
+                          </label>
+                          <label>
+                            <span>Starts</span>
+                            <select
+                              name="startHour"
+                              value={staffBlockStartHour}
+                              onChange={(event) => {
+                                const hour = Number(event.target.value)
+                                setStaffBlockStartHour(hour)
+                                if (hour >= staffBlockEndHour) setStaffBlockEndHour(hour + 1)
+                              }}
+                            >
+                              {Array.from({ length: 24 }, (_, hour) => (
+                                <option key={hour} value={hour}>{formatClockTime(hour)}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label>
+                            <span>Ends</span>
+                            <select
+                              name="endHour"
+                              value={staffBlockEndHour}
+                              onChange={(event) => setStaffBlockEndHour(Number(event.target.value))}
+                            >
+                              {Array.from(
+                                { length: 24 - staffBlockStartHour },
+                                (_, index) => {
+                                  const hour = staffBlockStartHour + index + 1
+                                  return <option key={hour} value={hour}>{formatClockTime(hour)}</option>
+                                },
+                              )}
+                            </select>
+                          </label>
+                          <label>
+                            <span>Reason</span>
+                            <select name="reason" defaultValue="Maintenance">
+                              <option>Maintenance</option>
+                              <option>Private event</option>
+                              <option>Weather</option>
+                              <option>Other</option>
+                            </select>
+                          </label>
+                        </>
+                      )}
+                      {staffActionError && <p className="staff-form-error" role="alert">{staffActionError}</p>}
+                      <div className="staff-dialog-footer">
+                        <button type="submit" className="staff-action-primary">
+                          {staffDialog === 'booking'
+                            ? 'Save confirmed booking'
+                            : `Block ${staffBlockEndHour - staffBlockStartHour} hour${staffBlockEndHour - staffBlockStartHour === 1 ? '' : 's'}`}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </section>
+              </div>
+            )}
+
+            {staffRequestDrawer && selectedStaffRequest && (
+              <div
+                className="staff-request-drawer-backdrop"
+                onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) closeStaffRequestDrawer()
+                }}
+              >
+                <aside
+                  className="staff-request-drawer"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="staff-request-drawer-title"
+                >
+                  <div className="staff-request-drawer-top">
+                    <span>Pending request</span>
+                    <button
+                      type="button"
+                      aria-label="Close request"
+                      onClick={closeStaffRequestDrawer}
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <header className="staff-request-drawer-header">
+                    <h2 id="staff-request-drawer-title">{selectedStaffRequest.playerName}</h2>
+                    <p>
+                      {selectedStaffRequest.reference} · {selectedStaffRequest.mobile || 'Mobile not provided'} ·{' '}
+                      {selectedStaffRequest.source ?? 'Online'}
+                    </p>
+                    <time>{formatDate(selectedStaffRequest.date)}</time>
+                  </header>
+
+                  <section className="staff-request-court-list" aria-label="Requested court times">
+                    {selectedStaffRequestCourtGroups.map((group) => (
+                      <article className="staff-request-court" key={group.courtId}>
+                        <div className="staff-request-court-heading">
+                          <strong>{courts.find((court) => court.id === group.courtId)?.name ?? 'Court'}</strong>
+                          <small>
+                            {group.slots.length} hour{group.slots.length === 1 ? '' : 's'}
+                          </small>
+                        </div>
+                        {group.slots.map((slot) => (
+                          <div className="staff-request-court-slot" key={`${slot.courtId}-${slot.hour}`}>
+                            <span>{formatHour(slot.hour)}</span>
+                            <strong>{formatMoney(slot.rate)}</strong>
+                          </div>
+                        ))}
+                        <div className="staff-request-court-subtotal">
+                          <span>{courts.find((court) => court.id === group.courtId)?.name ?? 'Court'} subtotal</span>
+                          <strong>{formatMoney(group.subtotal)}</strong>
+                        </div>
+                      </article>
+                    ))}
+                  </section>
+
+                  {selectedStaffRequestEquipment.some((item) => item.count > 0) && (
+                    <section className="staff-request-reserved" aria-label="Reserved equipment and extras">
+                      <h3>Equipment and extras</h3>
+                      {selectedStaffRequestEquipment
+                        .filter((item) => item.count > 0)
+                        .map((item) => {
+                          const handoffStatus = selectedStaffRequest.equipmentHandoff?.[item.id]
+                          const assignedSlots =
+                            item.id === 'trainingKits'
+                              ? selectedStaffRequest.extras?.trainingKitSlots ?? []
+                              : item.id === 'ballMachines'
+                                ? selectedStaffRequest.extras?.ballMachineSlots ?? []
+                                : []
+                          return (
+                            <div className="staff-request-handoff-row" key={item.id}>
+                              <div>
+                                <strong>{item.count}× {item.label}</strong>
+                                <small>
+                                  {item.id === 'trainingKits' || item.id === 'ballMachines'
+                                    ? `${item.count} assigned court-hour${item.count === 1 ? '' : 's'}`
+                                    : formatMoney(item.rate)}
+                                  {item.id === 'trainingKits' || item.id === 'ballMachines'
+                                    ? ` · ${formatMoney(item.rate * item.count)}`
+                                    : ''}
+                                  {' · '}
+                                  {handoffStatus?.toLowerCase() ?? 'reserved'}
+                                </small>
+                                {assignedSlots.map((slot) => (
+                                  <small key={`${slot.courtId}-${slot.hour}`}>
+                                    {courts.find((court) => court.id === slot.courtId)?.name ?? 'Court'} ·{' '}
+                                    {formatHour(slot.hour)}
+                                  </small>
+                                ))}
+                              </div>
+                              {handoffStatus === 'Returned' ? (
+                                <span className="staff-request-returned">Returned</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="staff-request-handoff-button"
+                                  onClick={() => markStaffRequestEquipment(item.id)}
+                                >
+                                  {handoffStatus === 'Issued'
+                                    ? 'Mark returned'
+                                    : item.id === 'ballPacks'
+                                      ? 'Mark collected'
+                                      : 'Mark issued'}
+                                </button>
+                              )}
+                            </div>
+                          )
+                        })}
+                    </section>
+                  )}
+
+                  <section className="staff-request-equipment" aria-label="Add equipment to this reference">
+                    <h3>Add equipment to this reference</h3>
+                    {selectedStaffRequestEquipment.map((item) => {
+                      const maxQuantity =
+                        item.id === 'trainingKits' || item.id === 'ballMachines'
+                          ? Math.min(item.stock, selectedStaffRequest.slots.length)
+                          : item.stock
+                      const availableCount = Math.max(0, maxQuantity - item.count)
+                      return (
+                        <div className="staff-request-equipment-row" key={item.id}>
+                          <div>
+                            <strong>{item.label}</strong>
+                            <small>
+                              {formatMoney(item.rate)}
+                              {item.unit === 'booking' ? '' : `/${item.unit}`} ·{' '}
+                              {item.available ? `${availableCount} available` : 'Unavailable'}
+                            </small>
+                          </div>
+                          {item.id === 'paddles' || item.id === 'ballPacks' ? (
+                            <button
+                              type="button"
+                              className="staff-request-add-button"
+                              disabled={!item.available || availableCount === 0 || item.count > 0}
+                              onClick={() => adjustStaffRequestEquipment(item.id, 1)}
+                            >
+                              {item.count > 0 ? 'Added' : 'Add'}
+                            </button>
+                          ) : (
+                            <div className="staff-request-equipment-actions">
+                              {selectedStaffRequest.slots.map((slot) => {
+                                const slotKey =
+                                  item.id === 'trainingKits' ? 'trainingKitSlots' : 'ballMachineSlots'
+                                const assigned =
+                                  selectedStaffRequest.extras?.[slotKey]?.some((itemSlot) =>
+                                    sameBookingSlot(itemSlot, slot),
+                                  ) ?? false
+                                return (
+                                  <button
+                                    type="button"
+                                    key={`${slot.courtId}-${slot.hour}`}
+                                    className={assigned ? 'staff-request-slot-selected' : ''}
+                                    aria-label={`${assigned ? 'Remove' : 'Assign'} ${item.label} to ${
+                                      courts.find((court) => court.id === slot.courtId)?.name ?? 'court'
+                                    } ${formatHour(slot.hour)}`}
+                                    aria-pressed={assigned}
+                                    disabled={
+                                      !assigned && (!item.available || availableCount === 0)
+                                    }
+                                    onClick={() =>
+                                      adjustStaffRequestEquipment(item.id, assigned ? -1 : 1, slot)
+                                    }
+                                  >
+                                    {`C${slot.courtId} ${formatClockTime(slot.hour).replace(':00 ', '')}`}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </section>
+
+                  <div className="staff-request-total">
+                    <span>
+                      {selectedStaffRequest.slots.length} court-hour
+                      {selectedStaffRequest.slots.length === 1 ? '' : 's'} · Court{' '}
+                      {formatMoney(selectedStaffRequestCourtTotal)}
+                    </span>
+                    <strong>{formatMoney(selectedStaffRequest.total)}</strong>
+                  </div>
+
+                  <section className="staff-request-payment" aria-label="Payment summary">
+                    <div>
+                      <small>Total</small>
+                      <strong>{formatMoney(selectedStaffRequest.total)}</strong>
+                    </div>
+                    <div>
+                      <small>Received</small>
+                      <strong>{formatMoney(0)}</strong>
+                    </div>
+                    <div>
+                      <small>Balance due</small>
+                      <strong>{formatMoney(selectedStaffRequest.total)}</strong>
+                    </div>
+                    <span>Unpaid</span>
+                  </section>
+
+                  <div className="staff-request-decision-actions">
+                    <button type="button" onClick={() => resolveStaffRequest('Confirmed')}>
+                      Confirm whole request
+                    </button>
+                    <button type="button" onClick={() => resolveStaffRequest('Declined')}>
+                      Decline request
+                    </button>
+                  </div>
+                </aside>
+              </div>
+            )}
+          </section>
+        )}
+
+        {page === 'booking' && (
+          <>
+            <section className="booking-setup">
+              <div className="setup-card date-card">
+                <div className="step-heading">
+                  <span className="step-number">1</span>
+                  <div>
+                    <h3>Choose a date</h3>
+                    <p>Cebu local time (UTC+8)</p>
+                  </div>
+                </div>
+                <label className="field-label" htmlFor="booking-date">BOOKING DATE</label>
+                <div className="date-input-row">
+                  <input
+                    id="booking-date"
+                    className="date-input"
+                    type="date"
+                    min={today}
+                    value={date}
+                    onChange={(event) => changeDate(event.target.value)}
+                  />
+                  <div className="rate-summary">
+                    <span>Hourly rates for {formatRateDate(date)}</span>
+                    <strong>{isWeekend ? 'Weekend rate' : 'Weekday rate'}</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="setup-card courts-card">
+                <div className="step-heading">
+                  <span className="step-number">2</span>
+                  <div>
+                    <h3>Choose your courts and times</h3>
+                    <p>Tap a court to view its schedule. You can choose times on more than one court. Your selections stay in your booking when you switch courts.</p>
+                  </div>
+                </div>
+                <div className="court-list" role="group" aria-label="Choose a court">
+                  {courts.map((court) => (
+                    <button
+                      key={court.id}
+                      type="button"
+                      className={courtId === court.id ? 'court-option selected-court' : 'court-option'}
+                      aria-pressed={courtId === court.id}
+                      onClick={() => setCourtId((activeCourtId) => activeCourtId === court.id ? null : court.id)}
+                    >
+                      <span className="court-info">
+                        <strong>{court.name}</strong>
+                        <small>{formatMoney(isWeekend ? court.weekendRate : court.weekdayRate)} / hr</small>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </section>
+
+            {showStatusLookup && statusLookupPanel}
+
+            {confirmation ? (
+              <section className="confirmation-card" aria-live="polite">
+                <span className="confirmation-icon" aria-hidden="true">✓</span>
+                <p className="eyebrow">REQUEST RECEIVED</p>
+                <h2>You’re one step closer to game time.</h2>
+                <p>
+                  We’ve saved your request as <strong>{confirmation.reference}</strong>. Our team will review it and update its status.
+                </p>
+                <div className="confirmation-actions">
+                  <button
+                    className="button button-primary"
+                    type="button"
+                    onClick={() => {
+                      setLookupReference(confirmation.reference)
+                      setLookupMobile(confirmation.mobile)
+                      setLookupResult(undefined)
+                      setShowStatusLookup(true)
+                      setConfirmation(null)
+                    }}
+                  >
+                    Check request status
+                  </button>
+                  <button className="text-button" type="button" onClick={() => setConfirmation(null)}>
+                    Make another request
+                  </button>
+                </div>
+                <p className="demo-note">Demo only: this request is stored in this browser until the backend is connected.</p>
+              </section>
+            ) : (
+              <div className="booking-layout">
+                <section className="selection-panel time-panel">
+                  <div className="slots-header">
+                    <div>
+                      <p className="eyebrow">STEP 3</p>
+                      <h3>{currentCourt ? `Select times on ${currentCourt.name}` : 'Choose a court to view times'}</h3>
+                      <p>
+                        {formatDate(date)}
+                        {currentCourt && (
+                          <> · {formatMoney(isWeekend ? currentCourt.weekendRate : currentCourt.weekdayRate)}/hour</>
+                        )}
+                      </p>
+                    </div>
+                    {currentCourt && (
+                      <div className="slot-legend" aria-label="Time slot statuses">
+                        <span><i className="legend-available" />Available</span>
+                        <span><i className="legend-selected" />Selected</span>
+                        <span><i className="legend-pending" />Pending</span>
+                        <span><i className="legend-booked" />Booked</span>
+                        <span><i className="legend-closed" />Closed</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {currentCourt ? (
+                    <div className="slot-groups">
+                      {(['overnight', 'morning', 'afternoon', 'evening'] as const).map((group) => (
+                        <section className="slot-group" key={group}>
+                          <h4>{group}<span>{formatHourRange(group)}</span></h4>
+                          <div className="slot-grid">
+                            {hours[group].map((hour) => {
+                              const status = statusFor(hour)
+                              const isDisabled = status === 'booked' || status === 'pending' || status === 'closed'
+                              return (
+                                <button
+                                  key={hour}
+                                  type="button"
+                                  className={`time-slot slot-${status}`}
+                                  disabled={isDisabled}
+                                  aria-pressed={status === 'selected'}
+                                  aria-label={`${formatHour(hour)}: ${status === 'closed' ? 'closed or in the past' : status}`}
+                                  onClick={() => toggleSlot(hour)}
+                                >
+                                  <span>{formatHour(hour)}</span>
+                                  <small>{status === 'selected' ? 'Selected' : status === 'closed' ? 'Closed' : status}</small>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </section>
+                      ))}
+                      <p className="overnight-note">
+                        <span aria-hidden="true">◷</span>{' '}
+                        {courts.every((court) => court.availabilityMode === 'open')
+                          ? 'Courts are open 24 hours by default.'
+                          : 'Courts follow their configured hours.'}{' '}
+                        All times are Cebu local time (UTC+8).
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="court-selection-prompt">
+                      Select a court above to view its available times.
+                    </div>
+                  )}
+                </section>
+
+                <aside className="summary-panel">
+                  <div className="summary-top">
+                    <p className="eyebrow">REVIEW BOOKING</p>
+                    <h3>Select a time</h3>
+                    <p className="summary-date">{formatDate(date)}</p>
+                  </div>
+
+                  {selected.length === 0 ? (
+                    <div className="empty-selection">
+                      <strong>Your selected courts and times will appear here.</strong>
+                    </div>
+                  ) : (
+                    <ul className="selection-list">
+                      {selected.map((slot) => {
+                        const court = courts.find((item) => item.id === slot.courtId)!
+                        return (
+                          <li key={`${slot.courtId}-${slot.hour}`}>
+                            <span className="selection-time">
+                              <strong>{court.name}</strong>
+                              <small>{formatHour(slot.hour)}</small>
+                            </span>
+                            <strong>{formatMoney(slot.rate)}</strong>
+                            <button
+                              className="remove-slot"
+                              type="button"
+                              aria-label={`Remove ${court.name} ${formatHour(slot.hour)}`}
+                              onClick={() => removeSelectedSlot(slot)}
+                            >
+                              ×
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+
+                  <section className="equipment-section" aria-label="Equipment and extras">
+                    <div className="equipment-heading">
+                      <div>
+                        <h4>Equipment and extras</h4>
+                        <p>Reserved under the same reference</p>
+                      </div>
+                      <button
+                        className="bundle-button"
+                        type="button"
+                        aria-pressed={equipment.beginnerBundle}
+                        onClick={() =>
+                          setEquipment((current) => ({ ...current, beginnerBundle: !current.beginnerBundle }))
+                        }
+                      >
+                        Beginner bundle · {formatMoney(beginnerBundleRate)} gear
+                      </button>
+                    </div>
+                    <div className="equipment-list">
+                      {Object.values(equipmentOptions).map((option) => (
+                        <div className="equipment-item" key={option.id}>
+                          <div className="equipment-item-copy">
+                            <strong>{option.label}</strong>
+                            <small>
+                              {formatMoney(option.rate)}/{option.unit} · {inventorySettings[option.id].available
+                                ? `${option.stock} available`
+                                : 'Currently unavailable'}
+                            </small>
+                          </div>
+                          {(option.id === 'paddles' || option.id === 'ballPacks') && (
+                            <div className="quantity-control" aria-label={`${option.label} quantity`}>
+                              <button
+                                type="button"
+                                aria-label={`Remove one ${option.label.toLowerCase()}`}
+                                disabled={equipment[option.id] === 0}
+                                onClick={() => changeEquipmentQuantity(option.id, -1)}
+                              >
+                                −
+                              </button>
+                              <span>{equipment[option.id]}</span>
+                              <button
+                                type="button"
+                                aria-label={`Add one ${option.label.toLowerCase()}`}
+                                disabled={!inventorySettings[option.id].available || equipment[option.id] >= option.stock}
+                                onClick={() => changeEquipmentQuantity(option.id, 1)}
+                              >
+                                +
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                      {Object.values(hourlyEquipmentOptions).map((option) => {
+                        const selectedEquipmentSlots = hourlyEquipment[option.id]
+                        return (
+                          <div className="equipment-item hourly-equipment-item" key={option.id}>
+                            <div className="equipment-item-copy">
+                              <strong>{option.label}</strong>
+                              <small>
+                                {formatMoney(option.rate)}/hour · {inventorySettings[option.id].available
+                                  ? `${option.stock} available`
+                                  : 'Currently unavailable'}
+                              </small>
+                            </div>
+                            {selected.length > 0 && (
+                              <div
+                                className="hourly-equipment-slot-list"
+                                role="group"
+                                aria-label={`${option.label} schedule slots`}
+                              >
+                                {sortedSelectedSlots.map((slot) => {
+                                  const court = courts.find((item) => item.id === slot.courtId)!
+                                  const isSelected = selectedEquipmentSlots.some((item) =>
+                                    sameBookingSlot(item, slot),
+                                  )
+                                  const isInUse = !isSelected &&
+                                    selectedEquipmentSlots.filter((item) => item.hour === slot.hour).length >= option.stock
+                                  const isUnavailable = !inventorySettings[option.id].available && !isSelected
+                                  const action = isSelected ? 'Remove' : 'Add'
+                                  return (
+                                    <button
+                                      key={`${slot.courtId}-${slot.hour}`}
+                                      type="button"
+                                      className={isSelected ? 'hourly-equipment-slot selected' : 'hourly-equipment-slot'}
+                                      aria-label={`${action} ${option.label} for ${court.name} ${formatHour(slot.hour)}`}
+                                      aria-pressed={isSelected}
+                                      disabled={isInUse || isUnavailable}
+                                      title={isUnavailable
+                                        ? `${option.label} is currently unavailable.`
+                                        : isInUse
+                                          ? `${option.label} stock is fully assigned during this hour.`
+                                        : `${action} ${option.label} for ${court.name} ${formatHour(slot.hour)}`}
+                                      onClick={() => toggleHourlyEquipment(option.id, slot)}
+                                    >
+                                      {formatEquipmentSlotLabel(slot)}
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            )}
+                            {selectedEquipmentSlots.length > 0 && (
+                              <strong className="hourly-equipment-total">
+                                {formatMoney(selectedEquipmentSlots.length * option.rate)}
+                              </strong>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </section>
+
+                  <div className="quote-breakdown">
+                    <div><small>Court charges · {selected.length} court hour{selected.length === 1 ? '' : 's'}</small><strong>{formatMoney(courtTotal)}</strong></div>
+                    <div><small>Equipment and extras</small><strong>{formatMoney(equipmentTotal)}</strong></div>
+                  </div>
+
+                  <div className="price-total">
+                    <span>Grand total</span>
+                    <strong>{formatMoney(total)}</strong>
+                  </div>
+
+                  <form className="request-form" onSubmit={submitRequest}>
+                    <label htmlFor="player-name">Player name</label>
+                    <input
+                      id="player-name"
+                      type="text"
+                      placeholder="Your full name"
+                      autoComplete="name"
+                      required
+                      value={playerName}
+                      onChange={(event) => setPlayerName(event.target.value)}
+                    />
+                    <label htmlFor="player-mobile">Mobile number</label>
+                    <input
+                      id="player-mobile"
+                      type="tel"
+                      placeholder="09XXXXXXXXX or +639XXXXXXXXX"
+                      autoComplete="tel"
+                      pattern="[0-9+ .\-]{7,20}"
+                      title="Enter a valid phone number."
+                      required
+                      value={mobile}
+                      onChange={(event) => setMobile(event.target.value)}
+                    />
+                    <button className="button button-primary submit-button" type="submit" disabled={selected.length === 0}>
+                      Request booking · {formatMoney(total)}
+                    </button>
+                  </form>
+
+                </aside>
+              </div>
+            )}
+          </>
+        )}
+
+        {(page === 'open-play' || page === 'coaching') && (
+          page === 'open-play' ? (
+            <section className="utility-page open-play-page">
+              <div className="open-play-heading">
+                <div>
+                  <p className="eyebrow">COME SOLO, PLAY TOGETHER</p>
+                  <h2>Open Play</h2>
+                </div>
+                <p className="open-play-description">
+                  Reserve one spot at your skill level. Players rotate between games when the venue uses a rotation.
+                </p>
+              </div>
+
+              <div className="open-play-date">
+                <label htmlFor="session-date">SESSION DATE</label>
+                <input
+                  id="session-date"
+                  type="date"
+                  min={today}
+                  value={sessionDate}
+                  onChange={(event) => setSessionDate(event.target.value)}
+                />
+              </div>
+
+              <div className="skill-filters" role="group" aria-label="Filter Open Play by skill level">
+                {(['All levels', 'Beginner', 'Intermediate', 'Advanced'] as const).map((level) => (
+                  <button
+                    key={level}
+                    type="button"
+                    aria-pressed={skill === level}
+                    className={skill === level ? 'skill-filter active' : 'skill-filter'}
+                    onClick={() => setSkill(level)}
+                  >
+                    {level}
+                  </button>
+                ))}
+              </div>
+
+              <div className="open-play-sessions">
+                {openPlaySessions
+                  .filter((session) => skill === 'All levels' || session.level === skill)
+                  .map((session) => (
+                    <article className="open-play-session" key={session.id}>
+                      <p className="session-eyebrow">OPEN PLAY</p>
+                      <h3>{session.title}</h3>
+                      <p className="session-meta">
+                        {formatRateDate(sessionDate)} · {session.time} · {session.court}
+                      </p>
+                      <div className="session-tags">
+                        <span>{session.level}</span>
+                        <span>{formatMoney(session.price)} per player</span>
+                        <span className={session.spotsRemaining === 0 ? 'spots-tag full' : 'spots-tag'}>
+                          {session.spotsRemaining} spot{session.spotsRemaining === 1 ? '' : 's'} remaining
+                        </span>
+                      </div>
+                      <p className="session-description">{session.description}</p>
+                      <button
+                        className="session-action"
+                        type="button"
+                        onClick={() => setSessionNotice('Open Play registration is a demo preview and is not saved yet.')}
+                      >
+                        {session.action}
+                      </button>
+                    </article>
+                  ))}
+              </div>
+              {sessionNotice && <p className="session-notice" role="status">{sessionNotice}</p>}
+            </section>
+          ) : (
+            <section className="utility-page open-play-page coaching-page">
+              <div className="open-play-heading">
+                <div>
+                  <p className="eyebrow">LEARN AND IMPROVE</p>
+                  <h2>Coaching</h2>
+                </div>
+                <p className="open-play-description">
+                  Choose a beginner clinic or book a private lesson with a published coach.
+                </p>
+              </div>
+
+              <div className="open-play-date">
+                <label htmlFor="coaching-session-date">SESSION DATE</label>
+                <input
+                  id="coaching-session-date"
+                  type="date"
+                  min={today}
+                  value={sessionDate}
+                  onChange={(event) => setSessionDate(event.target.value)}
+                />
+              </div>
+
+              <div className="open-play-sessions coaching-sessions">
+                {coachingSessions.map((session) => (
+                  <article className="open-play-session" key={session.id}>
+                    <p className="session-eyebrow">{session.level === 'Beginner' ? 'BEGINNER CLINIC' : 'PRIVATE LESSON'}</p>
+                    <h3>{session.title}</h3>
+                    <p className="session-meta">
+                      {formatRateDate(sessionDate)} · {session.time} · {session.court}
+                    </p>
+                    <div className="session-tags">
+                      <span>{session.level}</span>
+                      <span>{session.coach}</span>
+                      <span>{formatMoney(session.price)} per person</span>
+                      <span className={session.spotsRemaining === 0 ? 'spots-tag full' : 'spots-tag'}>
+                        {session.spotsRemaining} spot{session.spotsRemaining === 1 ? '' : 's'} remaining
+                      </span>
+                    </div>
+                    <button
+                      className="session-action"
+                      type="button"
+                      onClick={() => setSessionNotice('Coaching registration is a demo preview and is not saved yet.')}
+                    >
+                      {session.action}
+                    </button>
+                  </article>
+                ))}
+              </div>
+              {sessionNotice && <p className="session-notice" role="status">{sessionNotice}</p>}
+            </section>
+          )
+        )}
+      </main>
+
+      <footer className="site-footer">
+        <span>© 2026 {venueProfile.name}</span>
+        <span>{courts.every((court) => court.availabilityMode === 'open') ? 'Open 24 hours by default' : 'Court hours vary by schedule'} <span aria-hidden="true">·</span> {venueProfile.location}</span>
+      </footer>
+    </div>
+  )
+}
+
+export default App
