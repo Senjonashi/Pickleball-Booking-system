@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from 'react'
 import './App.css'
 import {
   ApiError,
@@ -221,6 +221,8 @@ const ballPackRate = 150
 const trainingKitRate = 150
 const ballMachineRate = 300
 const beginnerBundleRate = 470
+const bundlePaddles = 4
+const bundleBallPacks = 1
 
 const defaultInventorySettings: InventorySettings = {
   paddles: { rate: paddleRate, stock: paddleStock, available: true },
@@ -438,42 +440,6 @@ function formatMoney(amount: number) {
   return `₱${amount.toLocaleString('en-PH')}`
 }
 
-function getEquipmentSummary(request: DemoRequest) {
-  const items = [
-    request.paddles > 0
-      ? `${request.paddles} rental paddle${request.paddles === 1 ? '' : 's'}`
-      : null,
-    (request.extras?.ballPacks ?? 0) > 0
-      ? `${request.extras?.ballPacks} ball pack${request.extras?.ballPacks === 1 ? '' : 's'}`
-      : null,
-    request.extras?.beginnerBundle ? 'Beginner bundle' : null,
-  ].filter((item): item is string => item !== null)
-  const trainingKitSlots = request.extras?.trainingKitSlots ?? []
-  const ballMachineSlots = request.extras?.ballMachineSlots ?? []
-
-  if (trainingKitSlots.length > 0) {
-    items.push(
-      ...trainingKitSlots.map(
-        (slot) => `Training kit · Court ${slot.courtId} · ${formatHour(slot.hour)}`,
-      ),
-    )
-  } else if ((request.extras?.trainingKits ?? 0) > 0) {
-    items.push(`${request.extras?.trainingKits} training kit${request.extras?.trainingKits === 1 ? '' : 's'}`)
-  }
-
-  if (ballMachineSlots.length > 0) {
-    items.push(
-      ...ballMachineSlots.map(
-        (slot) => `Ball machine · Court ${slot.courtId} · ${formatHour(slot.hour)}`,
-      ),
-    )
-  } else if ((request.extras?.ballMachines ?? 0) > 0) {
-    items.push(`${request.extras?.ballMachines} ball machine${request.extras?.ballMachines === 1 ? '' : 's'}`)
-  }
-
-  return items
-}
-
 const statusLabels: Record<ApiBooking['status'], DemoRequest['status']> = {
   pending: 'Pending',
   confirmed: 'Confirmed',
@@ -687,6 +653,12 @@ function App() {
   const [staffRequestDrawer, setStaffRequestDrawer] = useState<StaffRequestSelection | null>(
     () => getStoredStaffRequestDrawer(),
   )
+  const [staffPayments, setStaffPayments] = useState<Record<string, number>>({})
+  const [staffCheckedIn, setStaffCheckedIn] = useState<Record<string, boolean>>({})
+  const [paymentMethod, setPaymentMethod] = useState('Cash')
+  const [paymentAmount, setPaymentAmount] = useState('')
+  const [paymentNote, setPaymentNote] = useState('')
+  const [drawerNotice, setDrawerNotice] = useState('')
   const [page, setPage] = useState<Page>(() => (staffRequestDrawer ? 'staff' : 'booking'))
   const [perspective, setPerspective] = useState<Perspective>(() =>
     staffRequestDrawer ? 'staff' : 'player',
@@ -761,12 +733,22 @@ function App() {
   const [mobile, setMobile] = useState('')
   const [confirmation, setConfirmation] = useState<DemoRequest | null>(null)
   const [showStatusLookup, setShowStatusLookup] = useState(false)
+  const [lastSubmitted, setLastSubmitted] = useState<DemoRequest | null>(null)
   const [lookupReference, setLookupReference] = useState('')
   const [lookupMobile, setLookupMobile] = useState('')
   const [lookupResult, setLookupResult] = useState<DemoRequest | null | undefined>(undefined)
   const [skill, setSkill] = useState<SkillLevel>('All levels')
   const [sessionDate, setSessionDate] = useState(date)
-  const [sessionNotice, setSessionNotice] = useState('')
+  const [sessionOpenId, setSessionOpenId] = useState<string | null>(null)
+  const [sessionName, setSessionName] = useState('')
+  const [sessionMobile, setSessionMobile] = useState('')
+  const [sessionFormError, setSessionFormError] = useState('')
+  const [sessionRegistrations, setSessionRegistrations] = useState<
+    Record<string, { mobiles: string[]; used: number; waitlisted: number }>
+  >({})
+  const [sessionResults, setSessionResults] = useState<
+    Record<string, { reference: string; status: 'Pending' | 'Waitlisted'; message: string }>
+  >({})
 
   const courts = courtSettings
   const equipmentOptions: Record<EquipmentKey, EquipmentOption> = {
@@ -809,8 +791,7 @@ function App() {
     equipment.paddles * inventorySettings.paddles.rate +
     equipment.ballPacks * inventorySettings.ballPacks.rate +
     hourlyEquipment.trainingKits.length * inventorySettings.trainingKits.rate +
-    hourlyEquipment.ballMachines.length * inventorySettings.ballMachines.rate +
-    (equipment.beginnerBundle ? beginnerBundleRate : 0)
+    hourlyEquipment.ballMachines.length * inventorySettings.ballMachines.rate
   const total = courtTotal + equipmentTotal
   const staffDayRequests = requests.filter((request) => request.date === staffDate)
   const staffPendingRequests = staffDayRequests.filter((request) => request.status === 'Pending')
@@ -1021,10 +1002,37 @@ function App() {
   }
 
   function removeSelectedSlot(slot: Pick<BookingSlot, 'courtId' | 'hour'>) {
-    setSelected((slots) => slots.filter((item) => !sameBookingSlot(item, slot)))
+    const remaining = selected.filter((item) => !sameBookingSlot(item, slot))
+    setSelected(remaining)
+    if (remaining.length === 0) {
+      setEquipment((current) => ({ ...current, beginnerBundle: false }))
+    }
     setHourlyEquipment((current) => ({
       trainingKits: current.trainingKits.filter((item) => !sameBookingSlot(item, slot)),
       ballMachines: current.ballMachines.filter((item) => !sameBookingSlot(item, slot)),
+    }))
+  }
+
+  function toggleBeginnerBundle() {
+    if (selected.length === 0) return
+    const paddleCount = Math.min(bundlePaddles, equipmentOptions.paddles.stock)
+    const ballPackCount = Math.min(bundleBallPacks, equipmentOptions.ballPacks.stock)
+
+    if (equipment.beginnerBundle) {
+      setEquipment((current) => ({
+        ...current,
+        beginnerBundle: false,
+        paddles: current.paddles === paddleCount ? 0 : current.paddles,
+        ballPacks: current.ballPacks === ballPackCount ? 0 : current.ballPacks,
+      }))
+      return
+    }
+
+    setEquipment((current) => ({
+      ...current,
+      beginnerBundle: true,
+      paddles: inventorySettings.paddles.available ? paddleCount : current.paddles,
+      ballPacks: inventorySettings.ballPacks.available ? ballPackCount : current.ballPacks,
     }))
   }
 
@@ -1246,7 +1254,11 @@ function App() {
         equipment: equipmentPayload,
         quoted_total: total.toFixed(2),
       })
-      setConfirmation(bookingFromApi(saved))
+      const submitted = bookingFromApi(saved)
+      setConfirmation(submitted)
+      setLastSubmitted(submitted)
+      setLookupResult(undefined)
+      setShowStatusLookup(false)
       setSelected([])
       setEquipment(emptyEquipmentSelection())
       setHourlyEquipment(emptyHourlyEquipmentSelection())
@@ -1329,6 +1341,25 @@ function App() {
   function closeStaffRequestDrawer() {
     sessionStorage.removeItem(staffRequestDrawerSessionKey)
     setStaffRequestDrawer(null)
+    setDrawerNotice('')
+    setPaymentAmount('')
+    setPaymentNote('')
+  }
+
+  function recordStaffPayment(reference: string, balance: number) {
+    const amount = Number(paymentAmount)
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setDrawerNotice('Enter a payment amount greater than zero.')
+      return
+    }
+    if (amount > balance) {
+      setDrawerNotice(`The amount cannot exceed the balance due (${formatMoney(balance)}).`)
+      return
+    }
+    setStaffPayments((current) => ({ ...current, [reference]: (current[reference] ?? 0) + amount }))
+    setPaymentAmount('')
+    setPaymentNote('')
+    setDrawerNotice('')
   }
 
   async function updateRequestStatus(reference: string, status: DemoRequest['status']) {
@@ -1498,6 +1529,12 @@ function App() {
         total: updatedRequest.total,
       },
     }))
+  }
+
+  async function cancelStaffBooking() {
+    if (!staffRequestDrawer || staffRequestDrawer.kind !== 'saved') return
+    const saved = await updateRequestStatus(staffRequestDrawer.reference, 'Cancelled')
+    if (saved) closeStaffRequestDrawer()
   }
 
   async function resolveStaffRequest(status: 'Confirmed' | 'Declined') {
@@ -1987,27 +2024,38 @@ function App() {
   const lookupResultContent = lookupResult === undefined ? null : lookupResult ? (
     <div className="lookup-result" aria-live="polite">
       <div className="result-heading">
-        <div><p className="eyebrow">REQUEST STATUS</p><h2>{lookupResult.reference}</h2></div>
-        <span className={`request-status status-${lookupResult.status.toLowerCase()}`}>{lookupResult.status}</span>
+        <div>
+          <p className="eyebrow">BOOKING REFERENCE</p>
+          <h2>{lookupResult.reference}</h2>
+        </div>
+        <span className={`request-status status-${lookupResult.status.toLowerCase()}`}>
+          {lookupResult.status.toUpperCase()}
+        </span>
       </div>
-      <p>{formatDate(lookupResult.date)} · {lookupResult.slots.length} court hour{lookupResult.slots.length === 1 ? '' : 's'}</p>
-      <strong className="result-total">{formatMoney(lookupResult.total)} quoted total</strong>
-      <ul className="lookup-slots">
-        {lookupResult.slots.map((slot) => (
-          <li key={`${slot.courtId}-${slot.hour}`}>
-            <span>{courts.find((court) => court.id === slot.courtId)?.name} · {formatHour(slot.hour)}</span>
-            <strong>{formatMoney(slot.rate)}</strong>
-          </li>
-        ))}
-      </ul>
-      {getEquipmentSummary(lookupResult).length > 0 && (
-        <ul className="lookup-equipment">
-          {getEquipmentSummary(lookupResult).map((item) => <li key={item}>{item}</li>)}
-        </ul>
-      )}
+      <p className="lookup-date">{formatDate(lookupResult.date)}</p>
+      {Array.from(new Set(lookupResult.slots.map((slot) => slot.courtId))).map((slotCourtId) => (
+        <div className="lookup-court" key={slotCourtId}>
+          <strong>{courts.find((court) => court.id === slotCourtId)?.name ?? `Court ${slotCourtId}`}</strong>
+          <span>
+            {lookupResult.slots
+              .filter((slot) => slot.courtId === slotCourtId)
+              .sort((a, b) => a.hour - b.hour)
+              .map((slot) => formatHour(slot.hour))
+              .join(', ')}
+          </span>
+        </div>
+      ))}
+      <div className="lookup-footer">
+        <span>
+          {lookupResult.slots.length} court-hour{lookupResult.slots.length === 1 ? '' : 's'}
+        </span>
+        <strong>{formatMoney(lookupResult.total)}</strong>
+      </div>
     </div>
   ) : (
-    <p className="lookup-error" role="status">We couldn’t find a request matching those details.</p>
+    <p className="lookup-error" role="status">
+      No booking found for that reference and mobile number. Check both and try again.
+    </p>
   )
 
   const statusLookupPanel = (
@@ -2040,6 +2088,127 @@ function App() {
       {lookupResultContent}
     </section>
   )
+
+  function sessionSpots(session: SessionCard) {
+    return Math.max(0, session.spotsRemaining - (sessionRegistrations[session.id]?.used ?? 0))
+  }
+
+  function sessionActionLabel(session: SessionCard) {
+    if (sessionSpots(session) > 0) return session.action === 'Request lesson' ? 'Request lesson' : 'Request a spot'
+    return 'Join waitlist'
+  }
+
+  function openSessionForm(session: SessionCard) {
+    setSessionOpenId((current) => (current === session.id ? null : session.id))
+    setSessionName('')
+    setSessionMobile('')
+    setSessionFormError('')
+  }
+
+  function submitSessionRegistration(session: SessionCard, prefix: string, event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const name = sessionName.trim()
+    const mobile = sessionMobile.replace(/[\s-]/g, '')
+    if (!name) {
+      setSessionFormError('Enter your name.')
+      return
+    }
+    if (!/^(09\d{9}|639\d{9})$/.test(mobile)) {
+      setSessionFormError('Enter a valid mobile number, e.g. 09XXXXXXXXX.')
+      return
+    }
+    const normalized = mobile.startsWith('09') ? `63${mobile.slice(1)}` : mobile
+    const current = sessionRegistrations[session.id] ?? { mobiles: [], used: 0, waitlisted: 0 }
+    if (current.mobiles.includes(normalized)) {
+      setSessionFormError('This mobile number already has an active registration for this session.')
+      return
+    }
+
+    const isWaitlist = sessionSpots(session) === 0
+    const waitlistPosition = current.waitlisted + 1
+    const reference = `MPC-${prefix}-${Math.floor(1000 + Math.random() * 9000)}`
+    setSessionRegistrations({
+      ...sessionRegistrations,
+      [session.id]: {
+        mobiles: [...current.mobiles, normalized],
+        used: isWaitlist ? current.used : current.used + 1,
+        waitlisted: isWaitlist ? waitlistPosition : current.waitlisted,
+      },
+    })
+    setSessionResults({
+      ...sessionResults,
+      [session.id]: isWaitlist
+        ? {
+            reference,
+            status: 'Waitlisted',
+            message: `Session full. You joined the waitlist at position ${waitlistPosition}.`,
+          }
+        : {
+            reference,
+            status: 'Pending',
+            message: 'Request received. The venue will confirm your spot.',
+          },
+    })
+    setSessionFormError('')
+    setSessionName('')
+    setSessionMobile('')
+  }
+
+  function renderSessionRegistration(session: SessionCard, prefix: string, group: string) {
+    const isOpen = sessionOpenId === session.id
+    const isWaitlist = sessionSpots(session) === 0
+    const result = sessionResults[session.id]
+    const label = sessionActionLabel(session)
+    return (
+      <>
+        <button
+          className="session-action"
+          type="button"
+          aria-expanded={isOpen}
+          onClick={() => openSessionForm(session)}
+        >
+          {label}
+        </button>
+        {isOpen && (
+          <form className="session-form" onSubmit={(event) => submitSessionRegistration(session, prefix, event)}>
+            <div className="session-form-summary">
+              <small>{session.level} · {session.court}</small>
+              <strong>{session.title}</strong>
+              <small>
+                {formatRateDate(sessionDate)} · {session.time} · {formatMoney(session.price)} per {group}
+              </small>
+            </div>
+            <input
+              aria-label="Player name"
+              placeholder="Player name"
+              autoComplete="name"
+              value={sessionName}
+              onChange={(event) => setSessionName(event.target.value)}
+            />
+            <input
+              aria-label="Mobile number"
+              placeholder="09XXXXXXXXX"
+              type="tel"
+              autoComplete="tel"
+              value={sessionMobile}
+              onChange={(event) => setSessionMobile(event.target.value)}
+            />
+            {sessionFormError && <p className="session-form-error" role="alert">{sessionFormError}</p>}
+            <button className="session-submit" type="submit">
+              {isWaitlist ? 'Join waitlist' : `Request spot · ${formatMoney(session.price)}`}
+            </button>
+          </form>
+        )}
+        {result && (
+          <div className="session-result" role="status">
+            <strong>{result.reference}</strong>
+            <span>{result.message}</span>
+            <em>{result.status === 'Pending' ? 'PENDING CONFIRMATION' : 'WAITLISTED'}</em>
+          </div>
+        )}
+      </>
+    )
+  }
 
   return (
     <div className="app-shell">
@@ -2126,7 +2295,8 @@ function App() {
                 aria-expanded={showStatusLookup}
                 aria-controls={showStatusLookup ? 'status-lookup-panel' : undefined}
                 onClick={() => {
-                  setLookupResult(undefined)
+                  setLookupError('')
+                  setLookupResult(lastSubmitted ?? undefined)
                   setShowStatusLookup((isOpen) => !isOpen)
                 }}
               >
@@ -2361,8 +2531,22 @@ function App() {
                             <div className="staff-agenda-events">
                               {staffCalendarEvents.filter((item) => item.hour === hour).map((item) => (
                                 <article
-                                  className={`staff-agenda-event agenda-${item.kind} ${item.status ? `agenda-${item.status.toLowerCase()}` : ''}`}
+                                  className={`staff-agenda-event agenda-${item.kind} ${item.status ? `agenda-${item.status.toLowerCase()}` : ''} ${item.kind === 'booking' ? 'agenda-clickable' : ''}`}
                                   key={item.id}
+                                  {...(item.kind === 'booking'
+                                    ? {
+                                        role: 'button',
+                                        tabIndex: 0,
+                                        'aria-label': `Open ${item.status?.toLowerCase()} booking ${item.title}, ${item.detail}`,
+                                        onClick: () => openStaffRequestDrawer({ kind: 'saved', reference: item.title }),
+                                        onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+                                          if (event.key === 'Enter' || event.key === ' ') {
+                                            event.preventDefault()
+                                            openStaffRequestDrawer({ kind: 'saved', reference: item.title })
+                                          }
+                                        },
+                                      }
+                                    : {})}
                                 >
                                   <span className="agenda-court">
                                     {courts.find((court) => court.id === item.courtId)?.name}
@@ -3254,7 +3438,9 @@ function App() {
                   aria-labelledby="staff-request-drawer-title"
                 >
                   <div className="staff-request-drawer-top">
-                    <span>Pending request</span>
+                    <span className={selectedStaffRequest.status === 'Confirmed' ? 'is-confirmed' : ''}>
+                      {selectedStaffRequest.status === 'Confirmed' ? 'Confirmed booking' : 'Pending request'}
+                    </span>
                     <button
                       type="button"
                       aria-label="Close request"
@@ -3429,23 +3615,111 @@ function App() {
                     </div>
                     <div>
                       <small>Received</small>
-                      <strong>{formatMoney(0)}</strong>
+                      <strong>{formatMoney(staffPayments[selectedStaffRequest.reference] ?? 0)}</strong>
                     </div>
                     <div>
                       <small>Balance due</small>
-                      <strong>{formatMoney(selectedStaffRequest.total)}</strong>
+                      <strong>
+                        {formatMoney(selectedStaffRequest.total - (staffPayments[selectedStaffRequest.reference] ?? 0))}
+                      </strong>
                     </div>
-                    <span>Unpaid</span>
+                    <span>
+                      {(staffPayments[selectedStaffRequest.reference] ?? 0) >= selectedStaffRequest.total
+                        ? 'Paid'
+                        : (staffPayments[selectedStaffRequest.reference] ?? 0) > 0
+                          ? 'Partially paid'
+                          : 'Unpaid'}
+                    </span>
+                    {selectedStaffRequest.status === 'Confirmed' &&
+                      selectedStaffRequest.total - (staffPayments[selectedStaffRequest.reference] ?? 0) > 0 && (
+                        <div className="staff-request-payment-form">
+                          <select
+                            aria-label="Payment method"
+                            value={paymentMethod}
+                            onChange={(event) => setPaymentMethod(event.target.value)}
+                          >
+                            <option>Cash</option>
+                            <option>GCash</option>
+                            <option>Bank transfer</option>
+                            <option>Other</option>
+                          </select>
+                          <input
+                            aria-label="Payment amount"
+                            type="number"
+                            min="1"
+                            placeholder="Amount"
+                            value={paymentAmount}
+                            onChange={(event) => setPaymentAmount(event.target.value)}
+                          />
+                          <input
+                            aria-label="Optional reference"
+                            placeholder="Optional reference"
+                            value={paymentNote}
+                            onChange={(event) => setPaymentNote(event.target.value)}
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              recordStaffPayment(
+                                selectedStaffRequest.reference,
+                                selectedStaffRequest.total - (staffPayments[selectedStaffRequest.reference] ?? 0),
+                              )
+                            }
+                          >
+                            Record payment
+                          </button>
+                        </div>
+                      )}
                   </section>
 
-                  <div className="staff-request-decision-actions">
-                    <button type="button" onClick={() => resolveStaffRequest('Confirmed')}>
-                      Confirm whole request
+                  {selectedStaffRequest.status === 'Confirmed' && (
+                    <button
+                      type="button"
+                      className={
+                        staffCheckedIn[selectedStaffRequest.reference]
+                          ? 'staff-request-checkin is-checked'
+                          : 'staff-request-checkin'
+                      }
+                      aria-pressed={staffCheckedIn[selectedStaffRequest.reference] ?? false}
+                      onClick={() =>
+                        setStaffCheckedIn((current) => ({
+                          ...current,
+                          [selectedStaffRequest.reference]: !current[selectedStaffRequest.reference],
+                        }))
+                      }
+                    >
+                      {staffCheckedIn[selectedStaffRequest.reference] ? 'Checked in' : 'Check in player'}
                     </button>
-                    <button type="button" onClick={() => resolveStaffRequest('Declined')}>
-                      Decline request
-                    </button>
-                  </div>
+                  )}
+
+                  {drawerNotice && <p className="staff-request-notice" role="alert">{drawerNotice}</p>}
+
+                  {selectedStaffRequest.status === 'Confirmed' ? (
+                    <div className="staff-request-decision-actions">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDrawerNotice(
+                            'Rescheduling is not connected yet. Cancel this booking and add a new one for the new time.',
+                          )
+                        }
+                      >
+                        Reschedule
+                      </button>
+                      <button type="button" onClick={() => void cancelStaffBooking()}>
+                        Cancel booking
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="staff-request-decision-actions">
+                      <button type="button" onClick={() => resolveStaffRequest('Confirmed')}>
+                        Confirm whole request
+                      </button>
+                      <button type="button" onClick={() => resolveStaffRequest('Declined')}>
+                        Decline request
+                      </button>
+                    </div>
+                  )}
                 </aside>
               </div>
             )}
@@ -3507,37 +3781,60 @@ function App() {
               </div>
             </section>
 
-            {showStatusLookup && statusLookupPanel}
-
-            {confirmation ? (
+            {confirmation && (
               <section className="confirmation-card" aria-live="polite">
                 <span className="confirmation-icon" aria-hidden="true">✓</span>
-                <p className="eyebrow">REQUEST RECEIVED</p>
-                <h2>You’re one step closer to game time.</h2>
-                <p>
-                  We’ve saved your request as <strong>{confirmation.reference}</strong>. Our team will review it and update its status.
-                </p>
-                <div className="confirmation-actions">
-                  <button
-                    className="button button-primary"
-                    type="button"
-                    onClick={() => {
-                      setLookupReference(confirmation.reference)
-                      setLookupMobile(confirmation.mobile)
-                      setLookupResult(undefined)
-                      setShowStatusLookup(true)
-                      setConfirmation(null)
-                    }}
-                  >
-                    Check request status
-                  </button>
-                  <button className="text-button" type="button" onClick={() => setConfirmation(null)}>
-                    Make another request
-                  </button>
+                <div className="confirmation-body">
+                  <p className="eyebrow">REQUEST SUBMITTED</p>
+                  <div className="confirmation-title">
+                    <h2>{confirmation.reference}</h2>
+                    <span className={`request-status status-${confirmation.status.toLowerCase()}`}>
+                      {confirmation.status === 'Pending' ? 'PENDING CONFIRMATION' : confirmation.status.toUpperCase()}
+                    </span>
+                  </div>
+                  <p className="confirmation-message">Request received. The venue will confirm your booking.</p>
+                  <div className="confirmation-details">
+                    <div className="confirmation-details-head">
+                      <div>
+                        <p className="eyebrow">BOOKING REFERENCE</p>
+                        <strong>{confirmation.reference}</strong>
+                      </div>
+                      <span className={`request-status status-${confirmation.status.toLowerCase()}`}>
+                        {confirmation.status === 'Pending' ? 'PENDING CONFIRMATION' : confirmation.status.toUpperCase()}
+                      </span>
+                    </div>
+                    <p className="confirmation-date">{formatDate(confirmation.date)}</p>
+                    {Array.from(new Set(confirmation.slots.map((slot) => slot.courtId))).map((courtId) => {
+                      const courtSlots = confirmation.slots
+                        .filter((slot) => slot.courtId === courtId)
+                        .sort((a, b) => a.hour - b.hour)
+                      return (
+                        <div className="confirmation-court" key={courtId}>
+                          <strong>{courts.find((court) => court.id === courtId)?.name ?? `Court ${courtId}`}</strong>
+                          <span>{courtSlots.map((slot) => formatHour(slot.hour)).join(', ')}</span>
+                        </div>
+                      )
+                    })}
+                    <div className="confirmation-total">
+                      <span>{confirmation.slots.length} court-hour{confirmation.slots.length === 1 ? '' : 's'}</span>
+                      <strong>{formatMoney(confirmation.total)}</strong>
+                    </div>
+                  </div>
+                  <div className="confirmation-actions">
+                    <button
+                      className="button confirmation-copy"
+                      type="button"
+                      onClick={() => void navigator.clipboard?.writeText(confirmation.reference)}
+                    >
+                      Copy reference
+                    </button>
+                  </div>
                 </div>
-                <p className="demo-note">Demo only: this request is stored in this browser until the backend is connected.</p>
               </section>
-            ) : (
+            )}
+
+            {showStatusLookup && statusLookupPanel}
+
               <div className="booking-layout">
                 <section className="selection-panel time-panel">
                   <div className="slots-header">
@@ -3650,9 +3947,9 @@ function App() {
                         className="bundle-button"
                         type="button"
                         aria-pressed={equipment.beginnerBundle}
-                        onClick={() =>
-                          setEquipment((current) => ({ ...current, beginnerBundle: !current.beginnerBundle }))
-                        }
+                        disabled={selected.length === 0}
+                        title={selected.length === 0 ? 'Select a court time to add the beginner bundle.' : undefined}
+                        onClick={toggleBeginnerBundle}
                       >
                         Beginner bundle · {formatMoney(beginnerBundleRate)} gear
                       </button>
@@ -3791,7 +4088,6 @@ function App() {
 
                 </aside>
               </div>
-            )}
           </>
         )}
 
@@ -3837,7 +4133,10 @@ function App() {
                 {openPlaySessions
                   .filter((session) => skill === 'All levels' || session.level === skill)
                   .map((session) => (
-                    <article className="open-play-session" key={session.id}>
+                    <article
+                      className={sessionOpenId === session.id ? 'open-play-session is-open' : 'open-play-session'}
+                      key={session.id}
+                    >
                       <p className="session-eyebrow">OPEN PLAY</p>
                       <h3>{session.title}</h3>
                       <p className="session-meta">
@@ -3846,22 +4145,15 @@ function App() {
                       <div className="session-tags">
                         <span>{session.level}</span>
                         <span>{formatMoney(session.price)} per player</span>
-                        <span className={session.spotsRemaining === 0 ? 'spots-tag full' : 'spots-tag'}>
-                          {session.spotsRemaining} spot{session.spotsRemaining === 1 ? '' : 's'} remaining
+                        <span className={sessionSpots(session) === 0 ? 'spots-tag full' : 'spots-tag'}>
+                          {sessionSpots(session)} spot{sessionSpots(session) === 1 ? '' : 's'} remaining
                         </span>
                       </div>
                       <p className="session-description">{session.description}</p>
-                      <button
-                        className="session-action"
-                        type="button"
-                        onClick={() => setSessionNotice('Open Play registration is a demo preview and is not saved yet.')}
-                      >
-                        {session.action}
-                      </button>
+                      {renderSessionRegistration(session, 'OP', 'player')}
                     </article>
                   ))}
               </div>
-              {sessionNotice && <p className="session-notice" role="status">{sessionNotice}</p>}
             </section>
           ) : (
             <section className="utility-page open-play-page coaching-page">
@@ -3888,7 +4180,10 @@ function App() {
 
               <div className="open-play-sessions coaching-sessions">
                 {coachingSessions.map((session) => (
-                  <article className="open-play-session" key={session.id}>
+                  <article
+                    className={sessionOpenId === session.id ? 'open-play-session is-open' : 'open-play-session'}
+                    key={session.id}
+                  >
                     <p className="session-eyebrow">{session.level === 'Beginner' ? 'BEGINNER CLINIC' : 'PRIVATE LESSON'}</p>
                     <h3>{session.title}</h3>
                     <p className="session-meta">
@@ -3898,21 +4193,14 @@ function App() {
                       <span>{session.level}</span>
                       <span>{session.coach}</span>
                       <span>{formatMoney(session.price)} per person</span>
-                      <span className={session.spotsRemaining === 0 ? 'spots-tag full' : 'spots-tag'}>
-                        {session.spotsRemaining} spot{session.spotsRemaining === 1 ? '' : 's'} remaining
+                      <span className={sessionSpots(session) === 0 ? 'spots-tag full' : 'spots-tag'}>
+                        {sessionSpots(session)} spot{sessionSpots(session) === 1 ? '' : 's'} remaining
                       </span>
                     </div>
-                    <button
-                      className="session-action"
-                      type="button"
-                      onClick={() => setSessionNotice('Coaching registration is a demo preview and is not saved yet.')}
-                    >
-                      {session.action}
-                    </button>
+                    {renderSessionRegistration(session, 'CO', 'person')}
                   </article>
                 ))}
               </div>
-              {sessionNotice && <p className="session-notice" role="status">{sessionNotice}</p>}
             </section>
           )
         )}

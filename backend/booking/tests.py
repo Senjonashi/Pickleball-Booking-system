@@ -83,6 +83,34 @@ class BookingRequestApiTests(APITestCase):
         self.assertEqual(len(response.data['slots']), 2)
         self.assertEqual(CourtTimeReservation.objects.count(), 2)
 
+    def test_beginner_bundle_adds_no_charge_beyond_its_gear(self):
+        InventoryItem.objects.filter(key='paddles').update(stock=8)
+        InventoryItem.objects.create(
+            key='ball_packs', name='Ball pack', unit=InventoryItem.Unit.PACK, rate='150.00', stock=12
+        )
+        InventoryItem.objects.create(
+            key='beginner_bundle',
+            name='Beginner bundle',
+            unit=InventoryItem.Unit.BOOKING,
+            rate='470.00',
+            stock=8,
+        )
+        response = self.client.post(
+            self.create_url,
+            self.payload(
+                equipment=[
+                    {'item': 'beginner_bundle', 'quantity': 1},
+                    {'item': 'paddles', 'quantity': 4},
+                    {'item': 'ball_packs', 'quantity': 1},
+                ],
+                quoted_total='870.00',
+            ),
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['quoted_total'], '870.00')
+
     def test_court_availability_returns_rates_and_pending_slot_status(self):
         created = self.client.post(self.create_url, self.payload(), format='json')
         self.assertEqual(created.status_code, status.HTTP_201_CREATED)

@@ -196,12 +196,17 @@ def create_booking_request(
                         )
                     line_total = item.rate * quantity
 
+                # The bundle is a marker for its included gear (4 paddles, 1 ball pack),
+                # which are priced as their own lines, so it adds no separate charge.
+                if item.key == 'beginner_bundle':
+                    line_total = Decimal('0.00')
+
                 equipment_total += line_total
                 equipment_quote.append(
                     {
                         'item': item.key,
                         'quantity': quantity,
-                        'unit_rate': _money(item.rate),
+                        'unit_rate': _money(Decimal('0.00') if item.key == 'beginner_bundle' else item.rate),
                         'slots': assigned_slots,
                         'subtotal': _money(line_total),
                     }
@@ -275,7 +280,7 @@ def create_booking_request(
                             booking=booking,
                             item=item,
                             quantity=choice['quantity'],
-                            unit_rate=item.rate,
+                            unit_rate=Decimal('0.00') if item.key == 'beginner_bundle' else item.rate,
                         )
                     )
             BookingEquipment.objects.bulk_create(equipment_rows)

@@ -25,6 +25,42 @@ html {
   scroll-behavior: smooth;
 }
 
+@media (min-width: 1280px) {
+  html {
+    zoom: 1.1;
+  }
+}
+
+@media (min-width: 1500px) {
+  html {
+    zoom: 1.25;
+  }
+}
+
+@media (min-width: 1750px) {
+  html {
+    zoom: 1.4;
+  }
+}
+
+@media (min-width: 2100px) {
+  html {
+    zoom: 1.7;
+  }
+}
+
+@media (min-width: 2500px) {
+  html {
+    zoom: 2;
+  }
+}
+
+@media (min-width: 3200px) {
+  html {
+    zoom: 2.6;
+  }
+}
+
 body {
   min-width: 320px;
   min-height: 100vh;
