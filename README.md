@@ -1,6 +1,6 @@
 # Pickleball Booking System
 
-A full-stack booking app for Mactan Pickleball Club, built as an internship project. The current milestone is a responsive player booking flow and a browser-only staff demo view.
+A full-stack booking app for Mactan Pickleball Club, built as an internship project. The player booking flow and the staff booking tools run on a Django API and MySQL; Open Play/coaching sessions and settings are still being connected (see Current frontend milestone).
 
 ## Stack
 
@@ -10,9 +10,41 @@ A full-stack booking app for Mactan Pickleball Club, built as an internship proj
 - Venue time zone: Asia/Manila (UTC+8)
 - Currency: Philippine peso (₱)
 
-## Run the frontend
+## Setup and run
 
-Install Node.js, then run:
+Requirements: Python 3.12 or newer, Node.js 20 or newer, and MySQL 8 (MySQL Workbench is optional and only used to view the data). All commands are PowerShell, run from the repository root unless stated.
+
+### 1. Database
+
+Make sure the MySQL server is running, then create the database (in Workbench or any MySQL client):
+
+```sql
+CREATE DATABASE pickleball_booking CHARACTER SET utf8mb4;
+```
+
+No MySQL? Set `DB_ENGINE=sqlite` in `backend\.env` (step 2) to use a local SQLite file instead.
+
+### 2. Backend (Django, http://127.0.0.1:8000)
+
+```powershell
+python -m venv backend\.venv
+backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+Copy-Item backend\.env.example backend\.env
+```
+
+Open `backend\.env` and set `DB_USER`, `DB_PASSWORD`, and your own `DJANGO_SECRET_KEY`. Also set `DEMO_STAFF_USERNAME` and `DEMO_STAFF_PASSWORD`: this is the staff login you will use. `backend\.env` is gitignored; never commit it. Then load the schema and demo data, and start the server:
+
+```powershell
+backend\.venv\Scripts\python.exe backend\manage.py migrate
+backend\.venv\Scripts\python.exe backend\manage.py seed_demo
+backend\.venv\Scripts\python.exe backend\manage.py runserver
+```
+
+`seed_demo` creates Mactan Pickleball Club, its four courts, equipment inventory, and the staff user from `.env`. It is safe to run again. Leave this terminal open.
+
+### 3. Frontend (React, http://localhost:5173)
+
+Open a second terminal:
 
 ```powershell
 cd frontend
@@ -20,41 +52,25 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite. To check the frontend build and lint:
+Open http://localhost:5173. Vite proxies `/api` to Django, so the backend must be running. Use the Player/Staff switch at the top; choosing Staff shows the sign-in form, where you enter the demo staff credentials from `backend\.env`.
+
+The Player/Staff switch is only a demo view toggle (as in the Figma prototype). Staff data and actions are protected by staff sign-in and server-side authorization, so unauthenticated players cannot call staff endpoints. Django admin is at http://127.0.0.1:8000/admin/ (create an admin with `manage.py createsuperuser` if wanted).
+
+### Checks
 
 ```powershell
-npm run build
-npm run lint
+backend\.venv\Scripts\python.exe backend\manage.py test booking
+cd frontend; npm run lint; npm run build
 ```
 
-## Run the backend
+The backend tests use whichever database `.env` selects (MySQL needs permission to create a `test_` database).
 
-The backend uses Django REST Framework. From the repository root in PowerShell:
+### Troubleshooting
 
-```powershell
-py -3.12 -m venv backend\.venv
-& .\backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
-Copy-Item backend\.env.example backend\.env
-```
-
-Create a MySQL database in MySQL Workbench (the Workbench client needs a running MySQL Server):
-
-```sql
-CREATE DATABASE pickleball_booking CHARACTER SET utf8mb4;
-```
-
-Set the database username and password in `backend\.env`, then run:
-
-```powershell
-& .\backend\.venv\Scripts\python.exe backend\manage.py migrate
-& .\backend\.venv\Scripts\python.exe backend\manage.py seed_demo
-& .\backend\.venv\Scripts\python.exe backend\manage.py runserver
-```
-
-`seed_demo` also creates the demo staff login from `DEMO_STAFF_USERNAME` and `DEMO_STAFF_PASSWORD` in `backend\.env` (set your own values; they are never committed). Start the frontend with `npm run dev` in `frontend` while Django runs; Vite proxies `/api` to `http://127.0.0.1:8000`, then open the Staff view and sign in. The Player/Staff switch is only a demo view toggle (as in the Figma prototype); staff data and actions are protected by staff sign-in and server-side authorization, so unauthenticated players cannot call staff endpoints.
-
-The API is available at `http://127.0.0.1:8000/api/` and Django staff administration at `http://127.0.0.1:8000/admin/`. Use `backend\.env.example` as the local configuration template; keep `backend\.env` and real credentials out of source control. Without a local `backend\.env`, the project uses SQLite for development and tests. Run backend tests with `& .\backend\.venv\Scripts\python.exe backend\manage.py test booking`.
-
+- `Activate.ps1` not found: the venv is at `backend\.venv\Scripts\Activate.ps1`. Activation is optional; the commands above call the venv's Python directly.
+- Database connection error: check MySQL is running and `DB_USER`/`DB_PASSWORD` in `backend\.env`.
+- Staff sign-in fails: run `seed_demo` again after editing the `DEMO_STAFF_*` values.
+- Page shows a data error: Django is not running on port 8000.
 ## Current frontend milestone
 
 - Responsive private court booking screen with four demo courts and weekday/weekend rates.
