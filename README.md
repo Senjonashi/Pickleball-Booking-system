@@ -32,8 +32,8 @@ npm run lint
 The backend uses Django REST Framework. From the repository root in PowerShell:
 
 ```powershell
-py -3.12 -m venv .venv
-& .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+py -3.12 -m venv backend\.venv
+& .\backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 Copy-Item backend\.env.example backend\.env
 ```
 
@@ -46,14 +46,14 @@ CREATE DATABASE pickleball_booking CHARACTER SET utf8mb4;
 Set the database username and password in `backend\.env`, then run:
 
 ```powershell
-& .\.venv\Scripts\python.exe backend\manage.py migrate
-& .\.venv\Scripts\python.exe backend\manage.py seed_demo
-& .\.venv\Scripts\python.exe backend\manage.py runserver
+& .\backend\.venv\Scripts\python.exe backend\manage.py migrate
+& .\backend\.venv\Scripts\python.exe backend\manage.py seed_demo
+& .\backend\.venv\Scripts\python.exe backend\manage.py runserver
 ```
 
 `seed_demo` also creates the demo staff login from `DEMO_STAFF_USERNAME` and `DEMO_STAFF_PASSWORD` in `backend\.env` (set your own values; they are never committed). Start the frontend with `npm run dev` in `frontend` while Django runs; Vite proxies `/api` to `http://127.0.0.1:8000`, then open the Staff view and sign in.
 
-The API is available at `http://127.0.0.1:8000/api/` and Django staff administration at `http://127.0.0.1:8000/admin/`. Use `backend\.env.example` as the local configuration template; keep `backend\.env` and real credentials out of source control. Without a local `backend\.env`, the project uses SQLite for development and tests. Run backend tests with `& .\.venv\Scripts\python.exe backend\manage.py test booking`.
+The API is available at `http://127.0.0.1:8000/api/` and Django staff administration at `http://127.0.0.1:8000/admin/`. Use `backend\.env.example` as the local configuration template; keep `backend\.env` and real credentials out of source control. Without a local `backend\.env`, the project uses SQLite for development and tests. Run backend tests with `& .\backend\.venv\Scripts\python.exe backend\manage.py test booking`.
 
 ## Current frontend milestone
 
