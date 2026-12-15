@@ -12,7 +12,7 @@ A full-stack booking app for Mactan Pickleball Club, built as an internship proj
 
 ## Setup and run
 
-Requirements: Python 3.12 or newer, Node.js 20 or newer, and MySQL 8 (MySQL Workbench is optional and only used to view the data). All commands are PowerShell, run from the repository root unless stated.
+Requirements: Python 3.12 or newer, Node.js 20 or newer, and MySQL 8 (MySQL Workbench is optional and only used to view the data). All commands are PowerShell. The backend steps run inside the `backend` folder and the frontend steps inside `frontend`.
 
 ### 1. Database
 
@@ -26,30 +26,27 @@ No MySQL? Set `DB_ENGINE=sqlite` in `backend\.env` (step 2) to use a local SQLit
 
 ### 2. Backend (Django, http://127.0.0.1:8000)
 
+Everything in this step runs from inside the `backend` folder:
+
 ```powershell
-python -m venv backend\.venv
-backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
-Copy-Item backend\.env.example backend\.env
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
 ```
 
-Optional: activate the virtual environment so you can type `python` instead of the long path (if PowerShell blocks the script, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once). Type `deactivate` to leave it.
+After `Activate.ps1` your prompt starts with `(.venv)`; that means the virtual environment is active in this terminal, so `python` and `pip` use it. If PowerShell blocks the script, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once and retry. Activation lasts only for the current terminal: in a new terminal, run `cd backend` and `.\.venv\Scripts\Activate.ps1` again. Type `deactivate` to leave it.
+
+Open `backend\.env` and set `DB_USER`, `DB_PASSWORD`, and your own `DJANGO_SECRET_KEY`. Also set `DEMO_STAFF_USERNAME` and `DEMO_STAFF_PASSWORD`: this is the staff login you will use. `.env` is gitignored; never commit it. Then, still inside `backend` with the venv active, load the schema and demo data and start the server:
 
 ```powershell
-backend\.venv\Scripts\Activate.ps1
-```
-
-The commands in this README use the full path so they work with or without activation. Once activated, you can replace `backend\.venv\Scripts\python.exe` with `python`.
-
-Open `backend\.env` and set `DB_USER`, `DB_PASSWORD`, and your own `DJANGO_SECRET_KEY`. Also set `DEMO_STAFF_USERNAME` and `DEMO_STAFF_PASSWORD`: this is the staff login you will use. `backend\.env` is gitignored; never commit it. Then load the schema and demo data, and start the server:
-
-```powershell
-backend\.venv\Scripts\python.exe backend\manage.py migrate
-backend\.venv\Scripts\python.exe backend\manage.py seed_demo
-backend\.venv\Scripts\python.exe backend\manage.py runserver
+python manage.py migrate
+python manage.py seed_demo
+python manage.py runserver
 ```
 
 `seed_demo` creates Mactan Pickleball Club, its four courts, equipment inventory, and the staff user from `.env`. It is safe to run again. Leave this terminal open.
-
 ### 3. Frontend (React, http://localhost:5173)
 
 Open a second terminal:
@@ -67,15 +64,19 @@ The Player/Staff switch is only a demo view toggle (as in the Figma prototype). 
 ### Checks
 
 ```powershell
-backend\.venv\Scripts\python.exe backend\manage.py test booking
-cd frontend; npm run lint; npm run build
+# in backend (venv active)
+python manage.py test booking
+
+# in frontend
+npm run lint
+npm run build
 ```
 
 The backend tests use whichever database `.env` selects (MySQL needs permission to create a `test_` database).
 
 ### Troubleshooting
 
-- `Activate.ps1` not found: the venv is at `backend\.venv\Scripts\Activate.ps1`. Activation is optional; the commands above call the venv's Python directly.
+- `Activate.ps1` not found, or `No module named django`: make sure you are inside `backend` (`cd backend`) and run `.\.venv\Scripts\Activate.ps1` first. If you are in the repository root, the path is `backend\.venv\Scripts\Activate.ps1`.
 - Database connection error: check MySQL is running and `DB_USER`/`DB_PASSWORD` in `backend\.env`.
 - Staff sign-in fails: run `seed_demo` again after editing the `DEMO_STAFF_*` values.
 - Page shows a data error: Django is not running on port 8000.
