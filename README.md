@@ -5,8 +5,8 @@ A full-stack booking app for Mactan Pickleball Club, built as an internship proj
 ## Stack
 
 - Frontend: React, TypeScript, and Vite (`frontend/`)
-- Planned backend: Django REST Framework
-- Planned database: MySQL
+- Backend: Django REST Framework (`backend/`)
+- Database: MySQL, configurable to SQLite for local development and tests
 - Venue time zone: Asia/Manila (UTC+8)
 - Currency: Philippine peso (₱)
 
@@ -27,6 +27,34 @@ npm run build
 npm run lint
 ```
 
+## Run the backend
+
+The backend uses Django REST Framework. From the repository root in PowerShell:
+
+```powershell
+py -3.12 -m venv .venv
+& .\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+Copy-Item backend\.env.example backend\.env
+```
+
+Create a MySQL database in MySQL Workbench (the Workbench client needs a running MySQL Server):
+
+```sql
+CREATE DATABASE pickleball_booking CHARACTER SET utf8mb4;
+```
+
+Set the database username and password in `backend\.env`, then run:
+
+```powershell
+& .\.venv\Scripts\python.exe backend\manage.py migrate
+& .\.venv\Scripts\python.exe backend\manage.py seed_demo
+& .\.venv\Scripts\python.exe backend\manage.py runserver
+```
+
+`seed_demo` also creates the demo staff login from `DEMO_STAFF_USERNAME` and `DEMO_STAFF_PASSWORD` in `backend\.env` (set your own values; they are never committed). Start the frontend with `npm run dev` in `frontend` while Django runs; Vite proxies `/api` to `http://127.0.0.1:8000`, then open the Staff view and sign in.
+
+The API is available at `http://127.0.0.1:8000/api/` and Django staff administration at `http://127.0.0.1:8000/admin/`. Use `backend\.env.example` as the local configuration template; keep `backend\.env` and real credentials out of source control. Without a local `backend\.env`, the project uses SQLite for development and tests. Run backend tests with `& .\.venv\Scripts\python.exe backend\manage.py test booking`.
+
 ## Current frontend milestone
 
 - Responsive private court booking screen with four demo courts and weekday/weekend rates.
@@ -37,14 +65,20 @@ npm run lint
 - Player/Staff demo perspective switch. Staff has agenda/grid calendar views, date and time navigation, pending-request review and confirmation/decline/cancellation, a multi-hour manual booking form with source tracking, a court/date/time-range block form, a Sessions view for creating sessions and managing participant check-in and spots, Court settings for venue details, court hours/rates, and shared inventory, and daily Reports for booking metrics, court hours, attendance, and records.
 - Player navigation for private court booking, Open Play discovery, and coaching sessions.
 
-Requests, court blocks, staff-created sessions and roster changes, and venue/court/inventory settings are stored in the current browser's `localStorage` for this frontend demo only. Court rates, hours, and inventory settings affect the player booking quote and availability in that browser. They are not shared across browsers and are not protected like real booking data. An open staff request drawer is restored after a page refresh, but unconfirmed add-on and equipment handoff edits reset to the default request state. The staff calendar, session roster, and Reports include illustrative sample data; payment totals are not connected to a payment system. These are not real records. The Staff switch is only a preview—not authentication or authorization. Availability and rates are sample UI data, not authoritative. Do not use this version to accept real bookings.
+Private court booking and the staff booking tools are now connected to the Django API and MySQL: availability, booking submission (with stale-quote and slot-conflict handling), reference-and-mobile lookup, staff login/logout, the staff request list, confirm/decline/cancel, manual bookings, and court blocks. Still local to the browser (`localStorage`/in-memory) for now: Open Play and coaching sessions with rosters, venue/court/inventory settings, staff-drawer equipment edits and handoff drafts. Reports use the API bookings for the selected date plus sample session data. Do not use this version to accept real bookings.
+
+## Backend foundation
+
+The first Django API slice adds configurable venue, court, and inventory records; date-based court availability; private booking requests with fixed price snapshots; quantity/hourly equipment; reference-and-mobile status lookup; and staff-only booking list and confirm/decline/cancel actions. Booking submission recalculates rates and stock, rejects stale quotes for review, and reserves all selected court-hours in one database transaction. A unique court/date/hour reservation constraint prevents two requests from claiming the same hour. Staff login uses Django sessions and CSRF protection; create the staff account locally with `createsuperuser`.
+
+Endpoints currently include `GET /api/health/`, `GET /api/venue/`, `GET /api/courts/?date=YYYY-MM-DD`, `GET /api/equipment/`, `POST /api/booking-requests/`, `POST /api/booking-requests/lookup/`, the `/api/auth/` CSRF/login/session/logout routes, and staff booking request routes under `/api/staff/booking-requests/`. Staff-only `POST /api/staff/bookings/` creates confirmed manual bookings (walk_in/phone/facebook/other) and `GET/POST /api/staff/blocks/` plus `DELETE /api/staff/blocks/<id>/` manage court blocks; both share the same court/date/hour reservation constraint as player requests. Mobile numbers are normalized (`09XXXXXXXXX` becomes `63XXXXXXXXXX`). Session registration and waitlists, editable venue/court settings, and reports are the next backend work.
 
 ## Planned milestones
 
-1. Complete the player frontend: Open Play and coaching discovery, registration, and waitlist states.
-2. Build the Django API and MySQL data model for courts, availability, requests, sessions, and staff.
-3. Connect the frontend to the API; move price, availability, and booking validation to the server.
-4. Connect staff booking, court-block, session, roster, and venue settings to the backend; add production reports and protect staff actions with server-side authorization.
+1. Complete Django API support for sessions, waitlists, manual bookings, court blocks, settings, and reports.
+2. Connect player booking, Open Play, and coaching screens to the API.
+3. Connect staff calendar, session, settings, and report screens; verify server-side authorization and booking conflicts.
+4. Complete mobile acceptance tests and demo/test documentation.
 
 ## Booking assumptions for the first UI
 

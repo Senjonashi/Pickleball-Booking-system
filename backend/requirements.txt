@@ -1,0 +1,5 @@
+Django>=6.1.3,<6.2
+djangorestframework>=3.16,<4
+django-cors-headers>=4.8,<5
+PyMySQL>=1.1.2,<2
+python-dotenv>=1.1,<2

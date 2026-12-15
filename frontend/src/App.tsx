@@ -1,5 +1,14 @@
-import { useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import './App.css'
+import {
+  ApiError,
+  api,
+  type ApiBooking,
+  type ApiBookingPayload,
+  type ApiCourt,
+  type ApiInventoryItem,
+  type ApiVenue,
+} from './api'
 
 type Court = {
   id: number
@@ -199,37 +208,9 @@ const hours = {
   evening: [18, 19, 20, 21, 22, 23],
 }
 
-const staffDemoEvents: StaffCalendarEvent[] = [
-  {
-    id: 'demo-confirmed',
-    hour: 8,
-    courtId: 1,
-    title: 'MPC-1001',
-    detail: 'Carlos Reyes · Confirmed',
-    kind: 'booking',
-    status: 'Confirmed',
-  },
-  {
-    id: 'demo-pending',
-    hour: 9,
-    courtId: 2,
-    title: 'MPC-1002',
-    detail: 'Mia Santos · Pending',
-    kind: 'booking',
-    status: 'Pending',
-  },
-]
-
-const unavailable: Record<number, Record<number, SlotStatus>> = {
-  1: { 8: 'booked', 17: 'pending' },
-  2: { 11: 'booked', 15: 'booked' },
-  3: { 7: 'pending', 19: 'booked' },
-  4: { 9: 'booked', 18: 'pending' },
-}
-
-const storageKey = 'mactan-demo-booking-requests'
+const staffDemoEvents: StaffCalendarEvent[] = []
+const unavailable: Record<number, Record<number, SlotStatus>> = {}
 const staffRequestDrawerSessionKey = 'mactan-demo-staff-request-drawer'
-const staffBlocksStorageKey = 'mactan-demo-staff-blocks'
 const staffSessionsStorageKey = 'mactan-demo-staff-sessions'
 const venueProfileStorageKey = 'mactan-demo-venue-profile'
 const courtSettingsStorageKey = 'mactan-demo-court-settings'
@@ -493,14 +474,125 @@ function getEquipmentSummary(request: DemoRequest) {
   return items
 }
 
-function getRequests(): DemoRequest[] {
-  const saved = localStorage.getItem(storageKey)
-  if (!saved) return []
-  return (JSON.parse(saved) as DemoRequest[]).map((request) => {
-    const resetRequest = { ...request }
-    delete resetRequest.equipmentHandoff
-    return resetRequest
+const statusLabels: Record<ApiBooking['status'], DemoRequest['status']> = {
+  pending: 'Pending',
+  confirmed: 'Confirmed',
+  declined: 'Declined',
+  cancelled: 'Cancelled',
+}
+
+const sourceLabels: Record<string, DemoRequest['source']> = {
+  walk_in: 'Walk-in',
+  phone: 'Phone',
+  facebook: 'Facebook',
+  other: 'Other',
+}
+
+const sourceValues: Record<NonNullable<DemoRequest['source']>, string> = {
+  'Walk-in': 'walk_in',
+  Phone: 'phone',
+  Facebook: 'facebook',
+  Other: 'other',
+}
+
+function bookingFromApi(booking: ApiBooking): DemoRequest {
+  const toSlot = (slot: { court_id: number; hour: number; rate: string }): BookingSlot => ({
+    courtId: slot.court_id,
+    hour: slot.hour,
+    rate: Number(slot.rate),
   })
+  const quantityOf = (key: string) =>
+    booking.equipment
+      .filter((item) => item.item === key)
+      .reduce((sum, item) => sum + item.quantity, 0)
+  const slotsOf = (key: string) =>
+    booking.equipment.flatMap((item) => (item.item === key && item.slot ? [toSlot(item.slot)] : []))
+
+  return {
+    reference: booking.reference,
+    date: booking.date,
+    playerName: booking.player_name,
+    mobile: booking.mobile,
+    slots: booking.slots.map(toSlot),
+    paddles: quantityOf('paddles'),
+    extras: {
+      ballPacks: quantityOf('ball_packs'),
+      beginnerBundle: quantityOf('beginner_bundle') > 0,
+      trainingKitSlots: slotsOf('training_kit'),
+      ballMachineSlots: slotsOf('ball_machine'),
+    },
+    total: Number(booking.quoted_total),
+    status: statusLabels[booking.status],
+    source: sourceLabels[booking.source],
+  }
+}
+
+function courtsFromApi(apiCourts: ApiCourt[]): Court[] {
+  return apiCourts.map((court) => ({
+    id: court.id,
+    name: court.name,
+    detail: court.detail,
+    weekdayRate: Number(court.weekday_rate),
+    weekendRate: Number(court.weekend_rate),
+    availabilityMode:
+      court.operating_mode === 'all_day' ? 'open' : court.operating_mode,
+    openHour: court.operating_mode === 'all_day' ? 0 : court.opens_at_hour,
+    closeHour: court.operating_mode === 'all_day' ? 24 : court.closes_at_hour,
+  }))
+}
+
+function venueFromApi(venue: ApiVenue, current: VenueProfile): VenueProfile {
+  return {
+    ...current,
+    name: venue.name,
+    initials: venue.name
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((word) => word[0])
+      .join('')
+      .slice(0, 4)
+      .toUpperCase(),
+    location: venue.location,
+    bookingLink: venue.booking_link || current.bookingLink,
+    description: venue.description || current.description,
+  }
+}
+
+function inventoryFromApi(items: ApiInventoryItem[], current: InventorySettings): InventorySettings {
+  const keys: Record<InventoryId, string> = {
+    paddles: 'paddles',
+    ballPacks: 'ball_packs',
+    trainingKits: 'training_kit',
+    ballMachines: 'ball_machine',
+  }
+  const next = { ...current }
+  for (const id of Object.keys(keys) as InventoryId[]) {
+    const item = items.find((candidate) => candidate.key === keys[id])
+    next[id] = item
+      ? { rate: Number(item.rate), stock: item.stock, available: true }
+      : { ...current[id], available: false }
+  }
+  return next
+}
+
+async function fetchStaffData() {
+  const [bookings, blocks] = await Promise.all([api.staffBookings(), api.staffBlocks()])
+  return {
+    requests: bookings.map(bookingFromApi),
+    blocks: blocks.map(
+      (block): StaffTimeBlock => ({
+        id: String(block.id),
+        date: block.date,
+        courtId: block.court_id,
+        hour: block.hour,
+        reason: block.reason,
+      }),
+    ),
+  }
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : 'Something went wrong. Please try again.'
 }
 
 function getStoredStaffRequestDrawer(): StaffRequestSelection | null {
@@ -511,19 +603,6 @@ function getStoredStaffRequestDrawer(): StaffRequestSelection | null {
     if (reference) return { kind: 'saved', reference }
   }
   return null
-}
-
-function saveRequests(requests: DemoRequest[]) {
-  localStorage.setItem(storageKey, JSON.stringify(requests))
-}
-
-function getStaffBlocks(): StaffTimeBlock[] {
-  const saved = localStorage.getItem(staffBlocksStorageKey)
-  return saved ? (JSON.parse(saved) as StaffTimeBlock[]) : []
-}
-
-function saveStaffBlocks(blocks: StaffTimeBlock[]) {
-  localStorage.setItem(staffBlocksStorageKey, JSON.stringify(blocks))
 }
 
 function getStaffSessions(): StaffSession[] {
@@ -651,7 +730,7 @@ function App() {
   const [staffBlockStartHour, setStaffBlockStartHour] = useState(12)
   const [staffBlockEndHour, setStaffBlockEndHour] = useState(14)
   const [staffActionError, setStaffActionError] = useState('')
-  const [staffBlocks, setStaffBlocks] = useState<StaffTimeBlock[]>(() => getStaffBlocks())
+  const [staffBlocks, setStaffBlocks] = useState<StaffTimeBlock[]>([])
   const [staffSessions, setStaffSessions] = useState<StaffSession[]>(() => getStaffSessions())
   const [showAddSessionForm, setShowAddSessionForm] = useState(false)
   const [staffSessionError, setStaffSessionError] = useState('')
@@ -660,8 +739,18 @@ function App() {
     startHour: 20,
     endHour: 22,
   })
-  const [demoPendingStatus, setDemoPendingStatus] = useState<'Pending' | 'Confirmed' | 'Declined'>('Pending')
-  const [requests, setRequests] = useState<DemoRequest[]>(() => getRequests())
+  const [demoPendingStatus, setDemoPendingStatus] = useState<'Pending' | 'Confirmed' | 'Declined'>('Declined')
+  const [requests, setRequests] = useState<DemoRequest[]>([])
+  const [availabilityData, setAvailabilityData] = useState<{ date: string; courts: ApiCourt[] } | null>(null)
+  const availability = availabilityData?.date === date ? availabilityData.courts : []
+  const [dataError, setDataError] = useState('')
+  const [bookingError, setBookingError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [lookupError, setLookupError] = useState('')
+  const [staffUser, setStaffUser] = useState<string | null>(null)
+  const [staffSessionChecked, setStaffSessionChecked] = useState(false)
+  const [staffLoginError, setStaffLoginError] = useState('')
+  const [staffLoggingIn, setStaffLoggingIn] = useState(false)
   const [courtId, setCourtId] = useState<number | null>(1)
   const [selected, setSelected] = useState<BookingSlot[]>([])
   const [equipment, setEquipment] = useState<EquipmentSelection>(emptyEquipmentSelection)
@@ -875,26 +964,9 @@ function App() {
     }
     return groups
   }, []) ?? []
-  const staffDemoReportBookings: StaffReportRecord[] = [
-    {
-      reference: 'MPC-1001',
-      playerName: 'Carlos Reyes',
-      status: 'Confirmed',
-      slots: [{ courtId: 1, hour: 8, rate: reportHourlyRate(1) }],
-      total: reportHourlyRate(1),
-    },
-    {
-      reference: 'MPC-1002',
-      playerName: 'Mia Santos',
-      status: demoPendingStatus,
-      slots: [{ courtId: 2, hour: 9, rate: reportHourlyRate(2) }],
-      total: demoPendingRequest.total,
-    },
-  ]
-  const staffReportBookings: StaffReportRecord[] = [
-    ...staffDemoReportBookings,
-    ...staffDayRequests,
-  ].sort((left, right) => (left.slots[0]?.hour ?? 0) - (right.slots[0]?.hour ?? 0))
+  const staffReportBookings: StaffReportRecord[] = [...staffDayRequests].sort(
+    (left, right) => (left.slots[0]?.hour ?? 0) - (right.slots[0]?.hour ?? 0),
+  )
   const staffReportConfirmedBookings = staffReportBookings.filter(
     (booking) => booking.status === 'Confirmed',
   )
@@ -1005,22 +1077,11 @@ function App() {
   function statusFor(hour: number): SlotStatus | 'selected' | 'closed' {
     if (courtId === null) return 'available'
 
-    const savedRequest = requests.find(
-      (request) =>
-        request.date === date &&
-        (request.status === 'Pending' || request.status === 'Confirmed') &&
-        request.slots.some((slot) => slot.courtId === courtId && slot.hour === hour),
-    )
-    if (savedRequest) return savedRequest.status === 'Pending' ? 'pending' : 'booked'
-    if (
-      staffBlocks.some(
-        (block) =>
-          block.date === date &&
-          block.courtId === courtId &&
-          block.hour === hour,
-      )
-    ) {
-      return 'closed'
+    const serverStatus = availability
+      .find((court) => court.id === courtId)
+      ?.slots.find((slot) => slot.hour === hour)?.status
+    if (serverStatus === 'pending' || serverStatus === 'booked' || serverStatus === 'closed') {
+      return serverStatus
     }
     const activeCourt = courts.find((court) => court.id === courtId)
     if (
@@ -1043,50 +1104,205 @@ function App() {
         }).format(new Date()),
       )
     if (isPast) return 'closed'
-    return unavailable[courtId][hour] ?? 'available'
+    return 'available'
   }
 
-  function submitRequest(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (selected.length === 0) return
+  const applyAvailability = useCallback((forDate: string, apiCourts: ApiCourt[]) => {
+    setAvailabilityData({ date: forDate, courts: apiCourts })
+    setCourtSettings(courtsFromApi(apiCourts))
+    setDataError('')
+  }, [])
 
-    const reference = `MPC-${Date.now().toString().slice(-7)}`
-    const request: DemoRequest = {
-      reference,
-      date,
-      playerName: playerName.trim(),
-      mobile: mobile.trim(),
-      slots: [...selected],
-      paddles: equipment.paddles,
-      extras: {
-        ballPacks: equipment.ballPacks,
-        beginnerBundle: equipment.beginnerBundle,
-        trainingKitSlots: [...hourlyEquipment.trainingKits],
-        ballMachineSlots: [...hourlyEquipment.ballMachines],
-      },
-      total,
-      status: 'Pending',
+  const loadAvailability = useCallback(async (forDate: string) => {
+    try {
+      const result = await api.courts(forDate)
+      applyAvailability(forDate, result.courts)
+      return result.courts
+    } catch (error) {
+      setDataError(errorMessage(error))
+      return null
     }
-    const updatedRequests = [...requests, request]
-    saveRequests(updatedRequests)
-    setRequests(updatedRequests)
-    setConfirmation(request)
-    setSelected([])
-    setEquipment(emptyEquipmentSelection())
-    setHourlyEquipment(emptyHourlyEquipmentSelection())
-    setPlayerName('')
-    setMobile('')
+  }, [applyAvailability])
+
+  const applyStaffData = useCallback((data: Awaited<ReturnType<typeof fetchStaffData>>) => {
+    setRequests(data.requests)
+    setStaffBlocks(data.blocks)
+  }, [])
+
+  const handleStaffDataError = useCallback((error: unknown) => {
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      setStaffUser(null)
+    } else {
+      setStaffActionError(errorMessage(error))
+    }
+  }, [])
+
+  const loadStaffData = useCallback(async () => {
+    try {
+      applyStaffData(await fetchStaffData())
+    } catch (error) {
+      handleStaffDataError(error)
+    }
+  }, [applyStaffData, handleStaffDataError])
+
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([api.venue(), api.equipment()])
+      .then(([venue, items]) => {
+        if (cancelled) return
+        setVenueProfile((current) => venueFromApi(venue, current))
+        setVenueProfileDraft((current) => venueFromApi(venue, current))
+        setInventorySettings((current) => inventoryFromApi(items, current))
+      })
+      .catch((error) => {
+        if (!cancelled) setDataError(errorMessage(error))
+      })
+    api
+      .staffSession()
+      .then((session) => {
+        if (!cancelled) setStaffUser(session.username)
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setStaffSessionChecked(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    api
+      .courts(date)
+      .then((result) => {
+        if (!cancelled) applyAvailability(date, result.courts)
+      })
+      .catch((error) => {
+        if (!cancelled) setDataError(errorMessage(error))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [date, applyAvailability])
+
+  useEffect(() => {
+    if (!staffUser) return
+    let cancelled = false
+    const refresh = () =>
+      fetchStaffData()
+        .then((data) => {
+          if (!cancelled) applyStaffData(data)
+        })
+        .catch((error) => {
+          if (!cancelled) handleStaffDataError(error)
+        })
+    void refresh()
+    const timer = window.setInterval(refresh, 15000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [staffUser, applyStaffData, handleStaffDataError])
+
+  async function submitRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (selected.length === 0 || submitting) return
+
+    const toApiSlot = (slot: BookingSlot) => ({ court_id: slot.courtId, hour: slot.hour })
+    const equipmentPayload: ApiBookingPayload['equipment'] = []
+    if (equipment.paddles > 0) {
+      equipmentPayload.push({ item: 'paddles', quantity: equipment.paddles })
+    }
+    if (equipment.ballPacks > 0) {
+      equipmentPayload.push({ item: 'ball_packs', quantity: equipment.ballPacks })
+    }
+    if (equipment.beginnerBundle) {
+      equipmentPayload.push({ item: 'beginner_bundle', quantity: 1 })
+    }
+    if (hourlyEquipment.trainingKits.length > 0) {
+      equipmentPayload.push({
+        item: 'training_kit',
+        quantity: hourlyEquipment.trainingKits.length,
+        slots: hourlyEquipment.trainingKits.map(toApiSlot),
+      })
+    }
+    if (hourlyEquipment.ballMachines.length > 0) {
+      equipmentPayload.push({
+        item: 'ball_machine',
+        quantity: hourlyEquipment.ballMachines.length,
+        slots: hourlyEquipment.ballMachines.map(toApiSlot),
+      })
+    }
+
+    setSubmitting(true)
+    setBookingError('')
+    try {
+      const saved = await api.createBooking({
+        date,
+        player_name: playerName.trim(),
+        mobile: mobile.trim(),
+        slots: selected.map(toApiSlot),
+        equipment: equipmentPayload,
+        quoted_total: total.toFixed(2),
+      })
+      setConfirmation(bookingFromApi(saved))
+      setSelected([])
+      setEquipment(emptyEquipmentSelection())
+      setHourlyEquipment(emptyHourlyEquipmentSelection())
+      setPlayerName('')
+      setMobile('')
+      void loadAvailability(date)
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        const code = error.body.code
+        const lost = (error.body.unavailable_slots as { court_id: number; hour: number }[] | undefined) ?? []
+        if (code === 'quote_changed') {
+          const items = await api.equipment().catch(() => null)
+          if (items) setInventorySettings((current) => inventoryFromApi(items, current))
+          const refreshed = await loadAvailability(date)
+          if (refreshed) {
+            setSelected((current) =>
+              current.map((slot) => {
+                const court = refreshed.find((item) => item.id === slot.courtId)
+                return court ? { ...slot, rate: Number(court.rate) } : slot
+              }),
+            )
+          }
+          setBookingError(
+            'Prices changed since you made your selection. Your selections were kept; review the updated total, then submit again.',
+          )
+        } else if (lost.length > 0) {
+          lost.forEach((slot) => removeSelectedSlot({ courtId: slot.court_id, hour: slot.hour }))
+          await loadAvailability(date)
+          setBookingError(
+            'Some court times were just taken and were removed from your selection. Nothing was saved — pick other times and submit again.',
+          )
+        } else {
+          setBookingError(`${error.message} Nothing was saved — revise your request and try again.`)
+        }
+      } else {
+        setBookingError(errorMessage(error))
+      }
+    } finally {
+      setSubmitting(false)
+    }
   }
 
-  function checkRequest(event: FormEvent<HTMLFormElement>) {
+  async function checkRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const normalizedMobile = lookupMobile.replace(/\D/g, '')
-    const request = getRequests().find(
-      (item) =>
-        item.reference.toLowerCase() === lookupReference.trim().toLowerCase() &&
-        item.mobile.replace(/\D/g, '') === normalizedMobile,
-    )
-    setLookupResult(request ?? null)
+    setLookupError('')
+    try {
+      const booking = await api.lookupBooking(lookupReference.trim(), lookupMobile.trim())
+      setLookupResult(bookingFromApi(booking))
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 404 || error.status === 400)) {
+        setLookupResult(null)
+      } else {
+        setLookupResult(undefined)
+        setLookupError(errorMessage(error))
+      }
+    }
   }
 
   function changePage(nextPage: Page) {
@@ -1115,12 +1331,22 @@ function App() {
     setStaffRequestDrawer(null)
   }
 
-  function updateRequestStatus(reference: string, status: DemoRequest['status']) {
-    const updatedRequests = requests.map((request) =>
-      request.reference === reference ? { ...request, status } : request,
-    )
-    saveRequests(updatedRequests)
-    setRequests(updatedRequests)
+  async function updateRequestStatus(reference: string, status: DemoRequest['status']) {
+    const action = { Confirmed: 'confirm', Declined: 'decline', Cancelled: 'cancel' }[
+      status as 'Confirmed' | 'Declined' | 'Cancelled'
+    ] as 'confirm' | 'decline' | 'cancel' | undefined
+    if (!action) return false
+    try {
+      await api.staffAction(reference, action)
+      setStaffActionError('')
+      await loadStaffData()
+      void loadAvailability(date)
+      return true
+    } catch (error) {
+      setStaffActionError(errorMessage(error))
+      await loadStaffData()
+      return false
+    }
   }
 
   function updateStaffRequestEquipment(
@@ -1274,23 +1500,17 @@ function App() {
     }))
   }
 
-  function resolveStaffRequest(status: 'Confirmed' | 'Declined') {
+  async function resolveStaffRequest(status: 'Confirmed' | 'Declined') {
     if (!staffRequestDrawer) return
     if (staffRequestDrawer.kind === 'demo') {
       setDemoPendingStatus(status)
     } else {
-      const updatedRequests = requests.map((request) =>
-        request.reference === staffRequestDrawer.reference
-          ? status === 'Confirmed' && selectedStaffRequest
-            ? { ...selectedStaffRequest, status }
-            : { ...request, status }
-          : request,
-      )
-      saveRequests(updatedRequests)
-      setRequests(updatedRequests)
+      const reference = staffRequestDrawer.reference
+      const saved = await updateRequestStatus(reference, status)
+      if (!saved) return
       setStaffRequestDraftOverrides((current) => {
         const remaining = { ...current }
-        delete remaining[staffRequestDrawer.reference]
+        delete remaining[reference]
         return remaining
       })
     }
@@ -1565,24 +1785,33 @@ function App() {
       return
     }
 
-    const rate = isWeekendDate(dateValue) ? court.weekendRate : court.weekdayRate
-    const request: DemoRequest = {
-      reference: `MPC-${Date.now().toString().slice(-7)}`,
-      date: dateValue,
-      playerName: playerNameValue,
-      mobile: mobileValue,
-      slots: staffBookingHours.map((hour) => ({ courtId: court.id, hour, rate })),
-      paddles: 0,
-      total: rate * staffBookingHours.length,
-      status: 'Confirmed',
-      source: sourceValue as DemoRequest['source'],
-    }
-    const updatedRequests = [...requests, request]
-    saveRequests(updatedRequests)
-    setRequests(updatedRequests)
-    setStaffDate(dateValue)
-    setStaffBookingHours([])
-    setStaffDialog(null)
+    const apiSource = sourceValues[sourceValue as keyof typeof sourceValues]
+    api
+      .staffCreateBooking({
+        date: dateValue,
+        player_name: playerNameValue,
+        mobile: mobileValue,
+        source: apiSource,
+        slots: staffBookingHours.map((hour) => ({ court_id: court.id, hour })),
+      })
+      .then(async () => {
+        await loadStaffData()
+        void loadAvailability(date)
+        setStaffDate(dateValue)
+        setStaffBookingHours([])
+        setStaffActionError('')
+        setStaffDialog(null)
+      })
+      .catch(async (error) => {
+        await loadStaffData()
+        setStaffActionError(
+          error instanceof ApiError && error.status === 409
+            ? 'One or more selected times are no longer available. Review your selection.'
+            : error instanceof ApiError && error.status === 400
+              ? 'Check the player name and mobile number (7–15 digits).'
+              : errorMessage(error),
+        )
+      })
   }
 
   function addStaffBlock(event: FormEvent<HTMLFormElement>) {
@@ -1620,20 +1849,29 @@ function App() {
       return
     }
 
-    const updatedBlocks = [
-      ...staffBlocks,
-      ...blockHours.map((hour) => ({
-        id: `block-${Date.now()}-${court.id}-${hour}`,
+    api
+      .staffCreateBlock({
+        court_id: court.id,
         date: dateValue,
-        courtId: court.id,
-        hour,
+        start_hour: startHourValue,
+        end_hour: endHourValue,
         reason,
-      })),
-    ]
-    saveStaffBlocks(updatedBlocks)
-    setStaffBlocks(updatedBlocks)
-    setStaffDate(dateValue)
-    setStaffDialog(null)
+      })
+      .then(async () => {
+        await loadStaffData()
+        void loadAvailability(date)
+        setStaffDate(dateValue)
+        setStaffActionError('')
+        setStaffDialog(null)
+      })
+      .catch(async (error) => {
+        await loadStaffData()
+        setStaffActionError(
+          error instanceof ApiError && error.status === 409
+            ? 'The selected block overlaps an existing booking or unavailable time.'
+            : errorMessage(error),
+        )
+      })
   }
 
   function updateStaffSession(
@@ -1798,6 +2036,7 @@ function App() {
         </label>
         <button className="button button-primary inline-status-button" type="submit">Check status</button>
       </form>
+      {lookupError && <p className="lookup-error" role="alert">{lookupError}</p>}
       {lookupResultContent}
     </section>
   )
@@ -1836,6 +2075,11 @@ function App() {
       </header>
 
       <main className={perspective === 'player' ? 'player-main' : 'staff-main'}>
+        {dataError && (
+          <p className="lookup-error data-error" role="alert">
+            {dataError} Availability and prices may be out of date.
+          </p>
+        )}
         {perspective === 'player' && (
           <>
             <section className="intro">
@@ -1894,7 +2138,54 @@ function App() {
 
         {showStatusLookup && (page === 'open-play' || page === 'coaching') && statusLookupPanel}
 
-        {page === 'staff' && (
+        {page === 'staff' && !staffUser && staffSessionChecked && (
+          <section className="staff-page staff-login-page">
+            <form
+              className="staff-login-card"
+              onSubmit={async (event) => {
+                event.preventDefault()
+                const form = new FormData(event.currentTarget)
+                setStaffLoggingIn(true)
+                setStaffLoginError('')
+                try {
+                  const session = await api.staffLogin(
+                    String(form.get('username') ?? '').trim(),
+                    String(form.get('password') ?? ''),
+                  )
+                  setStaffUser(session.username)
+                } catch (error) {
+                  setStaffLoginError(
+                    error instanceof ApiError && error.status === 401
+                      ? 'Invalid staff username or password.'
+                      : errorMessage(error),
+                  )
+                } finally {
+                  setStaffLoggingIn(false)
+                }
+              }}
+            >
+              <p className="eyebrow">STAFF SIGN-IN</p>
+              <h1>Club operations</h1>
+              <p>Sign in with your staff account to manage bookings and court availability.</p>
+              <label htmlFor="staff-username">Username</label>
+              <input id="staff-username" name="username" autoComplete="username" required />
+              <label htmlFor="staff-password">Password</label>
+              <input
+                id="staff-password"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                required
+              />
+              {staffLoginError && <p className="lookup-error" role="alert">{staffLoginError}</p>}
+              <button className="button button-primary" type="submit" disabled={staffLoggingIn}>
+                {staffLoggingIn ? 'Signing in…' : 'Sign in'}
+              </button>
+            </form>
+          </section>
+        )}
+
+        {page === 'staff' && staffUser && (
           <section className="staff-page">
             <div className="staff-banner">
               <div className="staff-banner-content">
@@ -1904,6 +2195,19 @@ function App() {
                   <p>Manage bookings, court availability, and daily performance.</p>
                 </div>
                 <div className="staff-toolbar-actions">
+                  <button
+                    type="button"
+                    className="staff-action-secondary"
+                    onClick={async () => {
+                      await api.staffLogout().catch(() => undefined)
+                      setStaffUser(null)
+                      setRequests([])
+                      setStaffBlocks([])
+                      closeStaffRequestDrawer()
+                    }}
+                  >
+                    Sign out ({staffUser})
+                  </button>
                   <button type="button" className="staff-action-secondary" onClick={() => openStaffDialog('block')}>
                     Block time
                   </button>
@@ -1915,7 +2219,9 @@ function App() {
             </div>
 
             <div className="staff-content">
-              <nav className="staff-tabs" role="tablist" aria-label="Staff workspace">
+              {staffActionError && staffDialog === null && (
+                <p className="staff-form-error" role="alert">{staffActionError}</p>
+              )}              <nav className="staff-tabs" role="tablist" aria-label="Staff workspace">
                 {(['Calendar', 'Sessions', 'Court settings', 'Reports'] as const).map((tab) => (
                   <button
                     key={tab}
@@ -3477,8 +3783,9 @@ function App() {
                       value={mobile}
                       onChange={(event) => setMobile(event.target.value)}
                     />
-                    <button className="button button-primary submit-button" type="submit" disabled={selected.length === 0}>
-                      Request booking · {formatMoney(total)}
+                    {bookingError && <p className="lookup-error" role="alert">{bookingError}</p>}
+                    <button className="button button-primary submit-button" type="submit" disabled={selected.length === 0 || submitting}>
+                      {submitting ? 'Submitting…' : `Request booking · ${formatMoney(total)}`}
                     </button>
                   </form>
 

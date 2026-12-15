@@ -6563,3 +6563,52 @@ main {
   outline: 1px solid #7f8883;
   outline-offset: 1px;
 }
+
+.staff-login-page {
+  display: grid;
+  place-items: center;
+  padding: 40px 16px;
+}
+
+.staff-login-card {
+  display: grid;
+  width: min(380px, 100%);
+  gap: 8px;
+  padding: 24px;
+  border: 1px solid #d5dccb;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.staff-login-card h1 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.staff-login-card p {
+  margin: 0 0 6px;
+  color: #4b5a50;
+  font-size: 13px;
+}
+
+.staff-login-card label {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.staff-login-card input {
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid #c5ceb9;
+  border-radius: 6px;
+  font: inherit;
+}
+
+.staff-login-card .button {
+  margin-top: 8px;
+}
+
+.data-error {
+  margin: 8px auto;
+  max-width: 700px;
+}
