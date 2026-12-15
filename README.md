@@ -32,6 +32,14 @@ backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 Copy-Item backend\.env.example backend\.env
 ```
 
+Optional: activate the virtual environment so you can type `python` instead of the long path (if PowerShell blocks the script, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once). Type `deactivate` to leave it.
+
+```powershell
+backend\.venv\Scripts\Activate.ps1
+```
+
+The commands in this README use the full path so they work with or without activation. Once activated, you can replace `backend\.venv\Scripts\python.exe` with `python`.
+
 Open `backend\.env` and set `DB_USER`, `DB_PASSWORD`, and your own `DJANGO_SECRET_KEY`. Also set `DEMO_STAFF_USERNAME` and `DEMO_STAFF_PASSWORD`: this is the staff login you will use. `backend\.env` is gitignored; never commit it. Then load the schema and demo data, and start the server:
 
 ```powershell
