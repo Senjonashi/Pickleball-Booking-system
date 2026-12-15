@@ -51,7 +51,7 @@ Set the database username and password in `backend\.env`, then run:
 & .\backend\.venv\Scripts\python.exe backend\manage.py runserver
 ```
 
-`seed_demo` also creates the demo staff login from `DEMO_STAFF_USERNAME` and `DEMO_STAFF_PASSWORD` in `backend\.env` (set your own values; they are never committed). Start the frontend with `npm run dev` in `frontend` while Django runs; Vite proxies `/api` to `http://127.0.0.1:8000`, then open the Staff view and sign in.
+`seed_demo` also creates the demo staff login from `DEMO_STAFF_USERNAME` and `DEMO_STAFF_PASSWORD` in `backend\.env` (set your own values; they are never committed). Start the frontend with `npm run dev` in `frontend` while Django runs; Vite proxies `/api` to `http://127.0.0.1:8000`, then open the Staff view and sign in. The Player/Staff switch is only a demo view toggle (as in the Figma prototype); staff data and actions are protected by staff sign-in and server-side authorization, so unauthenticated players cannot call staff endpoints.
 
 The API is available at `http://127.0.0.1:8000/api/` and Django staff administration at `http://127.0.0.1:8000/admin/`. Use `backend\.env.example` as the local configuration template; keep `backend\.env` and real credentials out of source control. Without a local `backend\.env`, the project uses SQLite for development and tests. Run backend tests with `& .\backend\.venv\Scripts\python.exe backend\manage.py test booking`.
 
