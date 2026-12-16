@@ -2713,6 +2713,9 @@ function App() {
                       const reserved = session.participants.filter(
                         (participant) => participant.status !== 'Waitlisted',
                       ).length
+                      const pending = session.participants.filter(
+                        (participant) => participant.status === 'Pending',
+                      ).length
                       const confirmed = session.participants.filter(
                         (participant) =>
                           participant.status === 'Confirmed' || participant.status === 'Checked in',
@@ -2733,7 +2736,7 @@ function App() {
                               <p className="staff-session-summary">
                                 {courts.find((court) => court.id === session.courtId)?.name} ·{' '}
                                 {formatClockTime(session.startHour)}–{formatClockTime(session.endHour)} ·{' '}
-                                {reserved} reserved · {confirmed} confirmed · {checkedIn} checked in · {waitlisted} waitlisted
+                                {reserved}/{session.capacity} reserved · {pending} pending · {confirmed} confirmed · {checkedIn} checked in · {waitlisted} waitlisted
                               </p>
                             </div>
                             <strong>{formatMoney(session.price)}/person</strong>
@@ -2811,7 +2814,10 @@ function App() {
                       )
                     })}
                     {visibleStaffSessions.length === 0 && (
-                      <p className="staff-session-no-results">No sessions are scheduled for this date.</p>
+                      <div className="staff-session-no-results">
+                        <strong>No sessions on this date</strong>
+                        <span>Use Add session to publish open play or coaching.</span>
+                      </div>
                     )}
                   </div>
 

@@ -3657,6 +3657,10 @@ main {
   margin-top: 12px;
 }
 
+.coaching-sessions:has(> .session-status:only-child) {
+  max-width: none;
+}
+
 .coaching-page .open-play-session {
   min-height: 98px;
   padding: 9px;
@@ -6036,15 +6040,41 @@ main {
 }
 
 .staff-session-no-results {
+  display: grid;
+  gap: 4px;
   grid-column: 1 / -1;
   margin: 0;
   border: 1px solid #dfe4dc;
   border-radius: 7px;
-  background: #fff;
+  background: #eef0ea;
   color: #778178;
-  padding: 18px;
+  padding: 34px 18px;
   font-size: 8px;
   text-align: center;
+}
+
+.staff-session-no-results strong {
+  color: #1f2a22;
+  font-size: 9px;
+}
+
+.session-status {
+  grid-column: 1 / -1;
+  margin: 0;
+  border: 1px solid #dfe4dc;
+  border-radius: 7px;
+  background: #eef0ea;
+  color: #5f6b61;
+  padding: 34px 18px;
+  font-size: 9px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.session-status.session-form-error {
+  border-color: #efc9c4;
+  background: #fbefed;
+  color: #a23b30;
 }
 
 .staff-session-form {
