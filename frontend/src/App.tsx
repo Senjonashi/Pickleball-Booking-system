@@ -172,13 +172,7 @@ type StaffSessionDraft = {
   endHour: number
 }
 
-type StaffRequestSelection = { kind: 'demo' } | { kind: 'saved'; reference: string }
-type DemoPendingEquipment = {
-  paddles: number
-  ballPacks: number
-  trainingKitSlots: BookingSlot[]
-  ballMachineSlots: BookingSlot[]
-}
+type StaffRequestSelection = { kind: 'saved'; reference: string }
 type StaffRequestDraftOverrides = Record<
   string,
   Pick<DemoRequest, 'paddles' | 'extras' | 'equipmentHandoff' | 'total'>
@@ -217,9 +211,7 @@ const hours = {
   evening: [18, 19, 20, 21, 22, 23],
 }
 
-const staffDemoEvents: StaffCalendarEvent[] = []
-const unavailable: Record<number, Record<number, SlotStatus>> = {}
-const staffRequestDrawerSessionKey = 'mactan-demo-staff-request-drawer'
+const staffRequestDrawerSessionKey = 'mactan-staff-request-drawer'
 const paddleRate = 80
 const paddleStock = 8
 const ballPackRate = 150
@@ -493,7 +485,6 @@ function errorMessage(error: unknown) {
 
 function getStoredStaffRequestDrawer(): StaffRequestSelection | null {
   const saved = sessionStorage.getItem(staffRequestDrawerSessionKey)
-  if (saved === 'demo') return { kind: 'demo' }
   if (saved?.startsWith('saved:')) {
     const reference = saved.slice('saved:'.length)
     if (reference) return { kind: 'saved', reference }
@@ -616,14 +607,6 @@ function App() {
   const [showStaffPendingRequests, setShowStaffPendingRequests] = useState(
     () => staffRequestDrawer !== null,
   )
-  const [demoPendingEquipment, setDemoPendingEquipment] = useState<DemoPendingEquipment>({
-    paddles: 0,
-    ballPacks: 0,
-    trainingKitSlots: [],
-    ballMachineSlots: [],
-  })
-  const [demoPendingEquipmentHandoff, setDemoPendingEquipmentHandoff] =
-    useState<SavedEquipmentHandoff>({})
   const [staffRequestDraftOverrides, setStaffRequestDraftOverrides] =
     useState<StaffRequestDraftOverrides>({})
   const [staffBookingCourtId, setStaffBookingCourtId] = useState(1)
@@ -643,7 +626,6 @@ function App() {
     startHour: 20,
     endHour: 22,
   })
-  const [demoPendingStatus, setDemoPendingStatus] = useState<'Pending' | 'Confirmed' | 'Declined'>('Declined')
   const [requests, setRequests] = useState<DemoRequest[]>([])
   const [availabilityData, setAvailabilityData] = useState<{ date: string; courts: ApiCourt[] } | null>(null)
   const availability = availabilityData?.date === date ? availabilityData.courts : []
@@ -734,17 +716,6 @@ function App() {
     (session) => !session.date || session.date === staffDate,
   )
   const staffCalendarEvents: StaffCalendarEvent[] = [
-    ...staffDemoEvents
-      .filter((event) => event.id !== 'demo-pending' || demoPendingStatus !== 'Declined')
-      .map((event) =>
-        event.id === 'demo-pending'
-          ? {
-              ...event,
-              status: demoPendingStatus === 'Pending' ? ('Pending' as const) : ('Confirmed' as const),
-              detail: `Mia Santos · ${demoPendingStatus}`,
-            }
-          : event,
-      ),
     ...visibleStaffSessions.flatMap((session) => {
       const confirmedCount = session.participants.filter(
         (participant) => participant.status === 'Confirmed' || participant.status === 'Checked in',
@@ -787,43 +758,13 @@ function App() {
         status: 'Blocked' as const,
       })),
   ].sort((left, right) => left.hour - right.hour || left.courtId - right.courtId)
-  const staffPendingCount =
-    staffPendingRequests.length + (demoPendingStatus === 'Pending' ? 1 : 0)
-  const reportHourlyRate = (reportCourtId: number) => {
-    const reportCourt = courts.find((court) => court.id === reportCourtId)
-    if (!reportCourt) return 0
-    return isWeekendDate(staffDate) ? reportCourt.weekendRate : reportCourt.weekdayRate
-  }
-  const demoPendingRequest: DemoRequest = {
-    reference: 'MPC-1002',
-    date: staffDate,
-    playerName: 'Mia Santos',
-    mobile: '09185550142',
-    slots: [{ courtId: 2, hour: 9, rate: reportHourlyRate(2) }],
-    paddles: demoPendingEquipment.paddles,
-    extras: {
-      ballPacks: demoPendingEquipment.ballPacks,
-      trainingKitSlots: demoPendingEquipment.trainingKitSlots,
-      ballMachineSlots: demoPendingEquipment.ballMachineSlots,
-    },
-    total:
-      reportHourlyRate(2) +
-      demoPendingEquipment.paddles * inventorySettings.paddles.rate +
-      demoPendingEquipment.ballPacks * inventorySettings.ballPacks.rate +
-      demoPendingEquipment.trainingKitSlots.length * inventorySettings.trainingKits.rate +
-      demoPendingEquipment.ballMachineSlots.length * inventorySettings.ballMachines.rate,
-    status: demoPendingStatus,
-    equipmentHandoff: demoPendingEquipmentHandoff,
-  }
+  const staffPendingCount = staffPendingRequests.length
   const baseSelectedStaffRequest = staffRequestDrawer
-    ? staffRequestDrawer.kind === 'demo'
-      ? demoPendingRequest
-      : requests.find((request) => request.reference === staffRequestDrawer.reference) ?? null
+    ? requests.find((request) => request.reference === staffRequestDrawer.reference) ?? null
     : null
-  const selectedRequestDraft =
-    staffRequestDrawer?.kind === 'saved'
-      ? staffRequestDraftOverrides[staffRequestDrawer.reference]
-      : undefined
+  const selectedRequestDraft = staffRequestDrawer
+    ? staffRequestDraftOverrides[staffRequestDrawer.reference]
+    : undefined
   const selectedStaffRequest = baseSelectedStaffRequest && selectedRequestDraft
     ? { ...baseSelectedStaffRequest, ...selectedRequestDraft }
     : baseSelectedStaffRequest
@@ -1332,10 +1273,7 @@ function App() {
   }
 
   function openStaffRequestDrawer(selection: StaffRequestSelection) {
-    sessionStorage.setItem(
-      staffRequestDrawerSessionKey,
-      selection.kind === 'demo' ? 'demo' : `saved:${selection.reference}`,
-    )
+    sessionStorage.setItem(staffRequestDrawerSessionKey, `saved:${selection.reference}`)
     setStaffRequestDrawer(selection)
   }
 
@@ -1499,17 +1437,6 @@ function App() {
     )
     if (!updatedRequest) return
 
-    if (staffRequestDrawer.kind === 'demo') {
-      setDemoPendingEquipment({
-        paddles: updatedRequest.paddles,
-        ballPacks: updatedRequest.extras?.ballPacks ?? 0,
-        trainingKitSlots: updatedRequest.extras?.trainingKitSlots ?? [],
-        ballMachineSlots: updatedRequest.extras?.ballMachineSlots ?? [],
-      })
-      setDemoPendingEquipmentHandoff(updatedRequest.equipmentHandoff ?? {})
-      return
-    }
-
     void changeSavedEquipment(staffRequestDrawer.reference, equipmentId, change, targetSlot)
   }
 
@@ -1557,18 +1484,6 @@ function App() {
       selectedStaffRequest.equipmentHandoff?.[equipmentId] === 'Issued'
         ? 'Returned'
         : 'Issued'
-    const updatedRequest: DemoRequest = {
-      ...selectedStaffRequest,
-      equipmentHandoff: {
-        ...selectedStaffRequest.equipmentHandoff,
-        [equipmentId]: status,
-      },
-    }
-
-    if (staffRequestDrawer.kind === 'demo') {
-      setDemoPendingEquipmentHandoff(updatedRequest.equipmentHandoff ?? {})
-      return
-    }
 
     try {
       await api.staffEquipmentHandoff(
@@ -1689,18 +1604,14 @@ function App() {
 
   async function resolveStaffRequest(status: 'Confirmed' | 'Declined') {
     if (!staffRequestDrawer) return
-    if (staffRequestDrawer.kind === 'demo') {
-      setDemoPendingStatus(status)
-    } else {
-      const reference = staffRequestDrawer.reference
-      const saved = await updateRequestStatus(reference, status)
-      if (!saved) return
-      setStaffRequestDraftOverrides((current) => {
-        const remaining = { ...current }
-        delete remaining[reference]
-        return remaining
-      })
-    }
+    const reference = staffRequestDrawer.reference
+    const saved = await updateRequestStatus(reference, status)
+    if (!saved) return
+    setStaffRequestDraftOverrides((current) => {
+      const remaining = { ...current }
+      delete remaining[reference]
+      return remaining
+    })
     closeStaffRequestDrawer()
   }
 
@@ -1941,23 +1852,6 @@ function App() {
         hourValue < session.endHour,
     )
     if (occupiedBySession) return 'booked'
-
-    if (dateValue === staffDate) {
-      const demoBooking = staffDemoEvents.find(
-        (booking) =>
-          booking.courtId === courtIdValue &&
-          booking.hour === hourValue &&
-          (booking.id !== 'demo-pending' || demoPendingStatus !== 'Declined'),
-      )
-      if (demoBooking) {
-        return demoBooking.id === 'demo-pending' && demoPendingStatus === 'Pending'
-          ? 'pending'
-          : 'booked'
-      }
-
-      const unavailableStatus = unavailable[courtIdValue]?.[hourValue]
-      if (unavailableStatus) return unavailableStatus
-    }
 
     return 'available'
   }
@@ -2689,25 +2583,6 @@ function App() {
 
                   {showStaffPendingRequests && (
                     <div className="staff-pending-requests" aria-label="Pending booking requests">
-                      {demoPendingStatus === 'Pending' && (
-                        <article className="staff-pending-request">
-                          <div className="staff-pending-request-person">
-                            <small>MPC-1002</small>
-                            <strong>Mia Santos</strong>
-                            <small>1 court-hour · {formatMoney(demoPendingRequest.total)}</small>
-                          </div>
-                          <div className="staff-pending-request-slots">
-                            <span>Court 2 · {formatHour(9)}</span>
-                          </div>
-                          <button
-                            type="button"
-                            className="staff-pending-open-request"
-                            onClick={() => openStaffRequestDrawer({ kind: 'demo' })}
-                          >
-                            Open request
-                          </button>
-                        </article>
-                      )}
                       {staffPendingRequests.map((request) => (
                         <article className="staff-pending-request" key={request.reference}>
                           <div className="staff-pending-request-person">
@@ -3550,16 +3425,6 @@ function App() {
 
                   {staffDialog === 'requests' ? (
                     <div className="staff-dialog-requests">
-                      {demoPendingStatus === 'Pending' && (
-                        <article className="staff-dialog-request">
-                          <div><strong>Mia Santos</strong><small>MPC-1002 · Court 2 · {formatHour(9)}</small></div>
-                          <span className="request-status">Pending</span>
-                          <div className="staff-request-actions">
-                            <button type="button" className="staff-decline-button" onClick={() => setDemoPendingStatus('Declined')}>Decline</button>
-                            <button type="button" className="button button-primary staff-confirm-button" onClick={() => setDemoPendingStatus('Confirmed')}>Confirm</button>
-                          </div>
-                        </article>
-                      )}
                       {staffPendingRequests.map((request) => (
                         <article className="staff-dialog-request" key={request.reference}>
                           <div>
