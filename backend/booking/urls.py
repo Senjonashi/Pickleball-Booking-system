@@ -11,6 +11,7 @@ from .views import (
     StaffBookingActionView,
     StaffBookingCreateView,
     StaffBookingListView,
+    StaffBookingRescheduleView,
     StaffCsrfView,
     StaffLoginView,
     StaffLogoutView,
@@ -37,6 +38,11 @@ urlpatterns = [
     path('staff/bookings/', StaffBookingCreateView.as_view(), name='staff-booking-create'),
     path('staff/blocks/', StaffBlockListCreateView.as_view(), name='staff-blocks'),
     path('staff/blocks/<int:block_id>/', StaffBlockDeleteView.as_view(), name='staff-block-delete'),
+    path(
+        'staff/booking-requests/<str:reference>/reschedule/',
+        StaffBookingRescheduleView.as_view(),
+        name='staff-booking-reschedule',
+    ),
     path(
         'staff/booking-requests/<str:reference>/<str:action>/',
         StaffBookingActionView.as_view(),

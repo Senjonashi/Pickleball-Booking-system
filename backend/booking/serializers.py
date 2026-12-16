@@ -185,6 +185,17 @@ class StaffBookingCreateSerializer(serializers.Serializer):
         return value
 
 
+class StaffRescheduleSerializer(serializers.Serializer):
+    date = serializers.DateField()
+    slots = BookingSlotInputSerializer(many=True, allow_empty=False)
+
+    def validate_slots(self, value):
+        keys = [(slot['court_id'], slot['hour']) for slot in value]
+        if len(keys) != len(set(keys)):
+            raise serializers.ValidationError('Court time selections must be unique.')
+        return value
+
+
 class CourtBlockCreateSerializer(serializers.Serializer):
     court_id = serializers.IntegerField(min_value=1)
     date = serializers.DateField()

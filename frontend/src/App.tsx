@@ -657,8 +657,16 @@ function App() {
   const [staffCheckedIn, setStaffCheckedIn] = useState<Record<string, boolean>>({})
   const [paymentMethod, setPaymentMethod] = useState('Cash')
   const [paymentAmount, setPaymentAmount] = useState('')
+  const [staffPaymentLog, setStaffPaymentLog] = useState<Record<string, { method: string; amount: number }[]>>({})
   const [paymentNote, setPaymentNote] = useState('')
   const [drawerNotice, setDrawerNotice] = useState('')
+  const [rescheduleOpen, setRescheduleOpen] = useState(false)
+  const [rescheduleDate, setRescheduleDate] = useState('')
+  const [rescheduleCourtId, setRescheduleCourtId] = useState(1)
+  const [rescheduleSlots, setRescheduleSlots] = useState<{ courtId: number; hour: number }[]>([])
+  const [rescheduleCourts, setRescheduleCourts] = useState<ApiCourt[]>([])
+  const [rescheduleError, setRescheduleError] = useState('')
+  const [rescheduleBusy, setRescheduleBusy] = useState(false)
   const [page, setPage] = useState<Page>(() => (staffRequestDrawer ? 'staff' : 'booking'))
   const [perspective, setPerspective] = useState<Perspective>(() =>
     staffRequestDrawer ? 'staff' : 'player',
@@ -1341,22 +1349,23 @@ function App() {
   function closeStaffRequestDrawer() {
     sessionStorage.removeItem(staffRequestDrawerSessionKey)
     setStaffRequestDrawer(null)
+    setRescheduleOpen(false)
     setDrawerNotice('')
     setPaymentAmount('')
     setPaymentNote('')
   }
 
-  function recordStaffPayment(reference: string, balance: number) {
+  function recordStaffPayment(reference: string) {
     const amount = Number(paymentAmount)
     if (!Number.isFinite(amount) || amount <= 0) {
       setDrawerNotice('Enter a payment amount greater than zero.')
       return
     }
-    if (amount > balance) {
-      setDrawerNotice(`The amount cannot exceed the balance due (${formatMoney(balance)}).`)
-      return
-    }
     setStaffPayments((current) => ({ ...current, [reference]: (current[reference] ?? 0) + amount }))
+    setStaffPaymentLog((current) => ({
+      ...current,
+      [reference]: [...(current[reference] ?? []), { method: paymentMethod, amount }],
+    }))
     setPaymentAmount('')
     setPaymentNote('')
     setDrawerNotice('')
@@ -1535,6 +1544,104 @@ function App() {
     if (!staffRequestDrawer || staffRequestDrawer.kind !== 'saved') return
     const saved = await updateRequestStatus(staffRequestDrawer.reference, 'Cancelled')
     if (saved) closeStaffRequestDrawer()
+  }
+
+  async function loadRescheduleCourts(forDate: string) {
+    try {
+      const result = await api.courts(forDate)
+      setRescheduleCourts(result.courts)
+      setRescheduleError('')
+    } catch (error) {
+      setRescheduleError(errorMessage(error))
+    }
+  }
+
+  function openReschedule() {
+    if (!selectedStaffRequest) return
+    setRescheduleDate(selectedStaffRequest.date)
+    setRescheduleCourtId(selectedStaffRequest.slots[0]?.courtId ?? courts[0]?.id ?? 1)
+    setRescheduleSlots(selectedStaffRequest.slots.map((slot) => ({ courtId: slot.courtId, hour: slot.hour })))
+    setRescheduleCourts([])
+    setRescheduleError('')
+    setDrawerNotice('')
+    setRescheduleOpen(true)
+    void loadRescheduleCourts(selectedStaffRequest.date)
+  }
+
+  function closeReschedule() {
+    setRescheduleOpen(false)
+    setRescheduleError('')
+  }
+
+  function changeRescheduleDate(value: string) {
+    if (!value) return
+    setRescheduleDate(value)
+    setRescheduleSlots([])
+    void loadRescheduleCourts(value)
+  }
+
+  function rescheduleConflict(courtId: number, hour: number) {
+    const courtName = courts.find((court) => court.id === courtId)?.name ?? 'Court'
+    const range = `${formatHour(hour)}–${formatHour(hour + 1)}`
+    const reference = selectedStaffRequest?.reference
+    const owner = requests.find(
+      (request) =>
+        request.reference !== reference &&
+        request.date === rescheduleDate &&
+        (request.status === 'Pending' || request.status === 'Confirmed') &&
+        request.slots.some((slot) => slot.courtId === courtId && slot.hour === hour),
+    )
+    const block = staffBlocks.find(
+      (item) => item.date === rescheduleDate && item.courtId === courtId && item.hour === hour,
+    )
+    const detail = owner
+      ? ` (${owner.reference})`
+      : block
+        ? ` (blocked: ${block.reason})`
+        : ' (unavailable)'
+    return `No changes made. Conflict: ${courtName} ${range}${detail}`
+  }
+
+  function toggleRescheduleSlot(courtId: number, hour: number, available = true) {
+    if (!available) {
+      setRescheduleError(rescheduleConflict(courtId, hour))
+      return
+    }
+    setRescheduleError('')
+    setRescheduleSlots((current) =>
+      current.some((slot) => slot.courtId === courtId && slot.hour === hour)
+        ? current.filter((slot) => !(slot.courtId === courtId && slot.hour === hour))
+        : [...current, { courtId, hour }],
+    )
+  }
+
+  async function saveReschedule() {
+    if (!selectedStaffRequest) return
+    if (rescheduleSlots.length === 0) {
+      setRescheduleError('Choose at least one court time.')
+      return
+    }
+    setRescheduleBusy(true)
+    try {
+      const reference = selectedStaffRequest.reference
+      await api.staffReschedule(reference, {
+        date: rescheduleDate,
+        slots: rescheduleSlots.map((slot) => ({ court_id: slot.courtId, hour: slot.hour })),
+      })
+      setStaffRequestDraftOverrides((current) => {
+        const remaining = { ...current }
+        delete remaining[reference]
+        return remaining
+      })
+      await loadStaffData()
+      void loadAvailability(date)
+      setRescheduleOpen(false)
+      setDrawerNotice('Booking rescheduled.')
+    } catch (error) {
+      setRescheduleError(errorMessage(error))
+    } finally {
+      setRescheduleBusy(false)
+    }
   }
 
   async function resolveStaffRequest(status: 'Confirmed' | 'Declined') {
@@ -2579,7 +2686,24 @@ function App() {
                               return (
                                 <div className="staff-grid-cell" key={court.id}>
                                   {events.length > 0 ? events.map((item) => (
-                                    <article className={`staff-grid-event grid-${item.kind} ${item.status ? `grid-${item.status.toLowerCase()}` : ''}`} key={item.id}>
+                                    <article
+                                      className={`staff-grid-event grid-${item.kind} ${item.status ? `grid-${item.status.toLowerCase()}` : ''} ${item.kind === 'booking' ? 'grid-clickable' : ''}`}
+                                      key={item.id}
+                                      {...(item.kind === 'booking'
+                                        ? {
+                                            role: 'button',
+                                            tabIndex: 0,
+                                            'aria-label': `Open ${item.status?.toLowerCase()} booking ${item.title}, ${item.detail}`,
+                                            onClick: () => openStaffRequestDrawer({ kind: 'saved', reference: item.title }),
+                                            onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+                                              if (event.key === 'Enter' || event.key === ' ') {
+                                                event.preventDefault()
+                                                openStaffRequestDrawer({ kind: 'saved', reference: item.title })
+                                              }
+                                            },
+                                          }
+                                        : {})}
+                                    >
                                       <div>
                                         <span>{item.kind === 'session' ? 'SESSION' : item.kind === 'block' ? 'BLOCKED' : item.status?.toUpperCase()}</span>
                                         <strong>{item.title}</strong>
@@ -3164,7 +3288,20 @@ function App() {
                     </div>
                     <div className="staff-report-booking-records">
                       {staffReportBookings.map((booking) => (
-                        <article className="staff-report-booking-record" key={booking.reference}>
+                        <article
+                          className="staff-report-booking-record"
+                          key={booking.reference}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`Open booking ${booking.reference}, ${booking.playerName}, ${booking.status}`}
+                          onClick={() => openStaffRequestDrawer({ kind: 'saved', reference: booking.reference })}
+                          onKeyDown={(event: KeyboardEvent<HTMLElement>) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault()
+                              openStaffRequestDrawer({ kind: 'saved', reference: booking.reference })
+                            }
+                          }}
+                        >
                           <div>
                             <strong>{booking.reference}</strong>
                             <span>
@@ -3439,7 +3576,11 @@ function App() {
                 >
                   <div className="staff-request-drawer-top">
                     <span className={selectedStaffRequest.status === 'Confirmed' ? 'is-confirmed' : ''}>
-                      {selectedStaffRequest.status === 'Confirmed' ? 'Confirmed booking' : 'Pending request'}
+                      {selectedStaffRequest.status === 'Confirmed'
+                        ? 'Confirmed booking'
+                        : selectedStaffRequest.status === 'Pending'
+                          ? 'Pending request'
+                          : `${selectedStaffRequest.status} booking`}
                     </span>
                     <button
                       type="button"
@@ -3458,6 +3599,117 @@ function App() {
                     <time>{formatDate(selectedStaffRequest.date)}</time>
                   </header>
 
+                  {rescheduleOpen ? (
+                    <section className="staff-reschedule" aria-label="Reschedule booking">
+                      {rescheduleError && <p className="staff-request-notice" role="alert">{rescheduleError}</p>}
+                      <div className="staff-reschedule-fields">
+                        <label>
+                          <span>New date</span>
+                          <input
+                            type="date"
+                            min={today}
+                            value={rescheduleDate}
+                            onChange={(event) => changeRescheduleDate(event.target.value)}
+                          />
+                        </label>
+                        <label>
+                          <span>Choose court</span>
+                          <select
+                            value={rescheduleCourtId}
+                            onChange={(event) => setRescheduleCourtId(Number(event.target.value))}
+                          >
+                            {courts.map((court) => (
+                              <option key={court.id} value={court.id}>{court.name}</option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                      <div className="staff-reschedule-slots" role="group" aria-label="Select new court times">
+                        {Array.from({ length: 24 }, (_, hour) => {
+                          const apiSlot = rescheduleCourts
+                            .find((court) => court.id === rescheduleCourtId)
+                            ?.slots.find((slot) => slot.hour === hour)
+                          const isSelected = rescheduleSlots.some(
+                            (slot) => slot.courtId === rescheduleCourtId && slot.hour === hour,
+                          )
+                          const isOwn =
+                            rescheduleDate === selectedStaffRequest.date &&
+                            selectedStaffRequest.slots.some(
+                              (slot) => slot.courtId === rescheduleCourtId && slot.hour === hour,
+                            )
+                          const open = apiSlot?.status === 'available' || isOwn
+                          return (
+                            <button
+                              type="button"
+                              key={hour}
+                              className={isSelected ? 'is-selected' : open ? '' : 'is-unavailable'}
+                              aria-pressed={isSelected}
+                              onClick={() => toggleRescheduleSlot(rescheduleCourtId, hour, open)}
+                            >
+                              {formatClockTime(hour)}
+                            </button>
+                          )
+                        })}
+                      </div>
+                      {rescheduleSlots.length > 0 && (
+                        <div className="staff-reschedule-chosen">
+                          {[...rescheduleSlots]
+                            .sort((a, b) => a.courtId - b.courtId || a.hour - b.hour)
+                            .map((slot) => {
+                              const rate = Number(
+                                rescheduleCourts.find((court) => court.id === slot.courtId)?.rate ?? 0,
+                              )
+                              return (
+                                <div className="staff-request-court-slot" key={`${slot.courtId}-${slot.hour}`}>
+                                  <span>
+                                    {courts.find((court) => court.id === slot.courtId)?.name ?? 'Court'} ·{' '}
+                                    {formatHour(slot.hour)}
+                                  </span>
+                                  <strong>{formatMoney(rate)}</strong>
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove ${formatHour(slot.hour)}`}
+                                    onClick={() => toggleRescheduleSlot(slot.courtId, slot.hour)}
+                                  >
+                                    ×
+                                  </button>
+                                </div>
+                              )
+                            })}
+                        </div>
+                      )}
+                      {(() => {
+                        const newCourtTotal = rescheduleSlots.reduce(
+                          (sum, slot) =>
+                            sum + Number(rescheduleCourts.find((court) => court.id === slot.courtId)?.rate ?? 0),
+                          0,
+                        )
+                        const difference = newCourtTotal - selectedStaffRequestCourtTotal
+                        return (
+                          <div className="staff-reschedule-summary">
+                            <div>
+                              <small>Revised total</small>
+                              <strong>{formatMoney(selectedStaffRequest.total + difference)}</strong>
+                            </div>
+                            <div>
+                              <small>Price difference</small>
+                              <strong>
+                                {difference < 0 ? '-' : ''}
+                                {formatMoney(Math.abs(difference))}
+                              </strong>
+                            </div>
+                          </div>
+                        )
+                      })()}
+                      <div className="staff-request-decision-actions">
+                        <button type="button" disabled={rescheduleBusy} onClick={() => void saveReschedule()}>
+                          {rescheduleBusy ? 'Saving…' : 'Save reschedule'}
+                        </button>
+                        <button type="button" onClick={closeReschedule}>Keep original</button>
+                      </div>
+                    </section>
+                  ) : (
+                  <>
                   <section className="staff-request-court-list" aria-label="Requested court times">
                     {selectedStaffRequestCourtGroups.map((group) => (
                       <article className="staff-request-court" key={group.courtId}>
@@ -3620,7 +3872,7 @@ function App() {
                     <div>
                       <small>Balance due</small>
                       <strong>
-                        {formatMoney(selectedStaffRequest.total - (staffPayments[selectedStaffRequest.reference] ?? 0))}
+                        {formatMoney(Math.max(0, selectedStaffRequest.total - (staffPayments[selectedStaffRequest.reference] ?? 0)))}
                       </strong>
                     </div>
                     <span>
@@ -3630,8 +3882,13 @@ function App() {
                           ? 'Partially paid'
                           : 'Unpaid'}
                     </span>
-                    {selectedStaffRequest.status === 'Confirmed' &&
-                      selectedStaffRequest.total - (staffPayments[selectedStaffRequest.reference] ?? 0) > 0 && (
+                    {(staffPaymentLog[selectedStaffRequest.reference] ?? []).map((entry, index) => (
+                      <p className="staff-request-payment-row" key={index}>
+                        <span>{entry.method}</span>
+                        <strong>{formatMoney(entry.amount)}</strong>
+                      </p>
+                    ))}
+                    {selectedStaffRequest.status === 'Confirmed' && (
                         <div className="staff-request-payment-form">
                           <select
                             aria-label="Payment method"
@@ -3659,12 +3916,7 @@ function App() {
                           />
                           <button
                             type="button"
-                            onClick={() =>
-                              recordStaffPayment(
-                                selectedStaffRequest.reference,
-                                selectedStaffRequest.total - (staffPayments[selectedStaffRequest.reference] ?? 0),
-                              )
-                            }
+                            onClick={() => recordStaffPayment(selectedStaffRequest.reference)}
                           >
                             Record payment
                           </button>
@@ -3696,21 +3948,14 @@ function App() {
 
                   {selectedStaffRequest.status === 'Confirmed' ? (
                     <div className="staff-request-decision-actions">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDrawerNotice(
-                            'Rescheduling is not connected yet. Cancel this booking and add a new one for the new time.',
-                          )
-                        }
-                      >
+                      <button type="button" onClick={openReschedule}>
                         Reschedule
                       </button>
                       <button type="button" onClick={() => void cancelStaffBooking()}>
                         Cancel booking
                       </button>
                     </div>
-                  ) : (
+                  ) : selectedStaffRequest.status === 'Pending' ? (
                     <div className="staff-request-decision-actions">
                       <button type="button" onClick={() => resolveStaffRequest('Confirmed')}>
                         Confirm whole request
@@ -3719,6 +3964,8 @@ function App() {
                         Decline request
                       </button>
                     </div>
+                  ) : null}
+                  </>
                   )}
                 </aside>
               </div>

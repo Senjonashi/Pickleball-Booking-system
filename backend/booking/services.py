@@ -342,6 +342,134 @@ def change_booking_status(reference: str, action: str) -> BookingRequest:
         return booking
 
 
+def reschedule_booking(reference: str, booking_date, slots: list[dict]) -> BookingRequest:
+    new_keys = [(slot['court_id'], slot['hour']) for slot in slots]
+    with transaction.atomic():
+        try:
+            booking = BookingRequest.objects.select_for_update().get(reference=reference)
+        except BookingRequest.DoesNotExist as error:
+            raise BookingRuleError('not_found', 'Booking request not found.', {}) from error
+        if booking.status != BookingRequest.Status.CONFIRMED:
+            raise BookingRuleError(
+                'invalid_status',
+                'Only confirmed bookings can be rescheduled.',
+                {'status': booking.status},
+            )
+
+        old_slots = list(booking.slots.order_by('court_id', 'hour'))
+        court_ids = sorted({court_id for court_id, _ in new_keys} | {slot.court_id for slot in old_slots})
+        courts_by_id = {
+            court.id: court
+            for court in Court.objects.select_for_update().filter(id__in=court_ids).order_by('id')
+        }
+        if any(court_id not in courts_by_id or not courts_by_id[court_id].is_active for court_id, _ in new_keys):
+            raise BookingRuleError('court_unavailable', 'One or more selected courts are unavailable.', {})
+
+        now = timezone.localtime()
+        today = timezone.localdate()
+        if booking_date < today:
+            raise BookingRuleError('date_in_past', 'Choose a future booking date.', {})
+
+        rates = {}
+        invalid = []
+        for court_id, hour in new_keys:
+            court = courts_by_id[court_id]
+            rates[(court_id, hour)] = (
+                court.weekend_rate if booking_date.weekday() >= 5 else court.weekday_rate
+            )
+            if (
+                court.operating_mode == Court.OperatingMode.CLOSED
+                or (
+                    court.operating_mode == Court.OperatingMode.CUSTOM
+                    and not court.opens_at_hour <= hour < court.closes_at_hour
+                )
+                or (booking_date == today and hour <= now.hour)
+            ):
+                invalid.append({'court_id': court_id, 'hour': hour})
+        if invalid:
+            raise BookingRuleError(
+                'slot_unavailable',
+                'One or more selected court times are closed or in the past.',
+                {'unavailable_slots': invalid},
+            )
+
+        own = CourtTimeReservation.objects.filter(
+            source_type=CourtTimeReservation.SourceType.BOOKING,
+            source_id=booking.id,
+        )
+        conflicts = list(
+            CourtTimeReservation.objects.filter(date=booking_date)
+            .filter(_slot_query(slots))
+            .exclude(pk__in=own.values('pk'))
+            .values('court_id', 'hour')
+        )
+        if conflicts:
+            raise BookingRuleError(
+                'slot_unavailable',
+                'One or more selected court times have already been reserved.',
+                {'unavailable_slots': conflicts},
+            )
+
+        old_equipment = list(booking.equipment.select_related('item', 'slot'))
+        slot_index = {slot.id: index for index, slot in enumerate(old_slots)}
+        own.delete()
+        booking.slots.all().delete()
+
+        sorted_keys = sorted(new_keys)
+        new_slots = [
+            BookingSlot.objects.create(
+                booking=booking,
+                court=courts_by_id[court_id],
+                hour=hour,
+                rate=rates[(court_id, hour)],
+            )
+            for court_id, hour in sorted_keys
+        ]
+        equipment_total = Decimal('0.00')
+        seen = set()
+        for row in old_equipment:
+            if row.slot_id is None:
+                equipment_total += row.unit_rate * row.quantity
+                continue
+            target = new_slots[min(slot_index.get(row.slot_id, 0), len(new_slots) - 1)]
+            if (row.item_id, target.id) in seen:
+                continue
+            seen.add((row.item_id, target.id))
+            reserved = BookingEquipment.objects.filter(
+                item=row.item,
+                booking__status__in=(BookingRequest.Status.PENDING, BookingRequest.Status.CONFIRMED),
+                booking__date=booking_date,
+                slot__hour=target.hour,
+            ).exclude(booking=booking).aggregate(total=Sum('quantity'))['total'] or 0
+            if reserved + 1 > row.item.stock:
+                raise BookingRuleError(
+                    'equipment_unavailable',
+                    f'{row.item.name} is already reserved for one or more selected times.',
+                    {'item': row.item.key, 'hour': target.hour},
+                )
+            BookingEquipment.objects.create(
+                booking=booking, item=row.item, slot=target, unit_rate=row.unit_rate
+            )
+            equipment_total += row.unit_rate
+
+        booking.date = booking_date
+        booking.quoted_total = sum(rates.values(), Decimal('0.00')) + equipment_total
+        booking.save(update_fields=('date', 'quoted_total', 'updated_at'))
+        CourtTimeReservation.objects.bulk_create(
+            [
+                CourtTimeReservation(
+                    court=courts_by_id[court_id],
+                    date=booking_date,
+                    hour=hour,
+                    source_type=CourtTimeReservation.SourceType.BOOKING,
+                    source_id=booking.id,
+                )
+                for court_id, hour in sorted_keys
+            ]
+        )
+        return booking
+
+
 def create_court_blocks(*, court_id: int, block_date, start_hour: int, end_hour: int, reason: str) -> list[CourtBlock]:
     if not 0 <= start_hour < end_hour <= 24:
         raise BookingRuleError('invalid_block', 'Choose a valid block time range.', {})

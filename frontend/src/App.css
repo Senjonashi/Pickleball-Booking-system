@@ -4680,6 +4680,28 @@ main {
   background: #fff8e9;
 }
 
+.staff-grid-event.grid-confirmed > div {
+  border-left-color: #3f9a5f;
+  background: #e8f5ea;
+}
+
+.staff-grid-event.grid-confirmed > div > span {
+  color: #2f7d4a;
+}
+
+.staff-grid-event.grid-clickable {
+  cursor: pointer;
+}
+
+.staff-grid-event.grid-clickable:hover {
+  filter: brightness(0.97);
+}
+
+.staff-grid-event.grid-clickable:focus-visible {
+  outline: 2px solid #1a7857;
+  outline-offset: -2px;
+}
+
 .staff-grid-event.grid-block {
   padding: 0;
   background: transparent;
@@ -5449,6 +5471,121 @@ main {
 .staff-agenda-event.agenda-clickable:focus-visible {
   outline: 2px solid #1a7857;
   outline-offset: -2px;
+}
+
+.staff-reschedule {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.staff-reschedule-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.staff-reschedule-fields label {
+  display: grid;
+  gap: 3px;
+  font-size: 7px;
+  color: #5b6a60;
+}
+
+.staff-reschedule-fields input,
+.staff-reschedule-fields select {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid #d9e0da;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 8px;
+}
+
+.staff-reschedule-slots {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  max-height: 120px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.staff-reschedule-slots button {
+  height: 22px;
+  border: 1px solid #d9e0da;
+  border-radius: 5px;
+  background: #fff;
+  color: #2d3a31;
+  font-size: 7px;
+  cursor: pointer;
+}
+
+.staff-reschedule-slots button:disabled {
+  background: #f1f3f1;
+  color: #a5aea8;
+  cursor: not-allowed;
+}
+
+.staff-reschedule-slots button.is-unavailable {
+  background: #f1f3f1;
+  color: #a5aea8;
+}
+
+.staff-reschedule-slots button.is-selected {
+  border-color: #1a7857;
+  background: #e8f5ea;
+  color: #14583f;
+  font-weight: 700;
+}
+
+.staff-reschedule-chosen .staff-request-court-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.staff-reschedule-chosen .staff-request-court-slot span {
+  flex: 1;
+}
+
+.staff-reschedule-chosen .staff-request-court-slot button {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: #eef1ee;
+  cursor: pointer;
+  font-size: 9px;
+  line-height: 1;
+}
+
+.staff-reschedule-summary {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #edf3ec;
+}
+
+.staff-reschedule-summary small {
+  display: block;
+  font-size: 6px;
+  color: #6b786f;
+}
+
+.staff-reschedule-summary strong {
+  font-size: 10px;
+}
+
+.staff-request-payment-row {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  padding: 4px 0;
+  border-top: 1px solid #e3e8e4;
+  font-size: 8px;
 }
 
 .staff-request-payment-form {
@@ -6653,6 +6790,21 @@ main {
   color: #49574d;
   font-size: 6px;
   text-align: right;
+}
+
+.staff-report-booking-record {
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.staff-report-booking-record:hover {
+  background: #f1f8f1;
+}
+
+.staff-report-booking-record:focus-visible {
+  outline: 2px solid #1a7857;
+  outline-offset: -2px;
+  background: #f1f8f1;
 }
 
 .staff-report-booking-record {

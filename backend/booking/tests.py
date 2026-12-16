@@ -272,6 +272,46 @@ class BookingRequestApiTests(APITestCase):
         self.assertEqual(cancelled.data['status'], BookingRequest.Status.CANCELLED)
         self.assertEqual(CourtTimeReservation.objects.count(), 0)
 
+    def test_staff_reschedule_moves_reservation_and_rejects_taken_times(self):
+        staff_user = get_user_model().objects.create_user(
+            username='staff', password='test-password', is_staff=True
+        )
+        self.client.force_authenticate(user=staff_user)
+        created = self.client.post(self.create_url, self.payload(), format='json')
+        reference = created.data['reference']
+        self.client.post(
+            reverse('staff-booking-action', kwargs={'reference': reference, 'action': 'confirm'}),
+            {},
+            format='json',
+        )
+        self.client.post(
+            self.create_url,
+            self.payload(slots=[{'court_id': self.court_two.id, 'hour': 12}]),
+            format='json',
+        )
+        url = reverse('staff-booking-reschedule', kwargs={'reference': reference})
+
+        taken = self.client.post(
+            url,
+            {'date': self.booking_date.isoformat(), 'slots': [{'court_id': self.court_two.id, 'hour': 12}]},
+            format='json',
+        )
+        self.assertEqual(taken.status_code, status.HTTP_409_CONFLICT)
+
+        moved = self.client.post(
+            url,
+            {'date': self.booking_date.isoformat(), 'slots': [{'court_id': self.court_two.id, 'hour': 14}]},
+            format='json',
+        )
+        self.assertEqual(moved.status_code, status.HTTP_200_OK)
+        self.assertEqual(moved.data['slots'][0]['hour'], 14)
+        self.assertFalse(
+            CourtTimeReservation.objects.filter(court=self.court_one, hour=10).exists()
+        )
+        self.assertTrue(
+            CourtTimeReservation.objects.filter(court=self.court_two, hour=14).exists()
+        )
+
     def test_submitted_quote_stays_fixed_after_court_rate_changes(self):
         created = self.client.post(self.create_url, self.payload(), format='json')
         self.court_one.weekday_rate = '475.00'

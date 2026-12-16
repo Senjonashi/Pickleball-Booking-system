@@ -112,6 +112,8 @@ export const api = {
   staffBookings: () => request<ApiBooking[]>('/staff/booking-requests/'),
   staffAction: (reference: string, action: 'confirm' | 'decline' | 'cancel') =>
     post<ApiBooking>(`/staff/booking-requests/${reference}/${action}/`),
+  staffReschedule: (reference: string, payload: { date: string; slots: { court_id: number; hour: number }[] }) =>
+    post<ApiBooking>(`/staff/booking-requests/${reference}/reschedule/`, payload),
   staffCreateBooking: (payload: {
     date: string
     player_name: string

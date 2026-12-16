@@ -30,6 +30,7 @@ from .serializers import (
     InventoryItemReadSerializer,
     StaffBookingCreateSerializer,
     StaffLoginSerializer,
+    StaffRescheduleSerializer,
     VenueReadSerializer,
 )
 from .services import (
@@ -38,6 +39,7 @@ from .services import (
     create_booking_request,
     create_court_blocks,
     delete_court_block,
+    reschedule_booking,
 )
 
 
@@ -275,6 +277,22 @@ class StaffBookingActionView(APIView):
             return booking_rule_error_response(error)
         booking = booking_queryset().get(id=booking.id)
         return Response(BookingRequestReadSerializer(booking).data)
+
+
+class StaffBookingRescheduleView(APIView):
+    permission_classes = (IsAdminUser,)
+
+    def post(self, request, reference: str):
+        serializer = StaffRescheduleSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            booking = reschedule_booking(reference, data['date'], data['slots'])
+        except BookingRuleError as error:
+            if error.code == 'not_found':
+                return Response({'detail': error.message}, status=status.HTTP_404_NOT_FOUND)
+            return booking_rule_error_response(error)
+        return Response(BookingRequestReadSerializer(booking_queryset().get(id=booking.id)).data)
 
 
 class StaffBookingCreateView(APIView):
