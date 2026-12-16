@@ -167,9 +167,27 @@ type StaffSession = {
 }
 
 type StaffSessionDraft = {
+  category: StaffSessionCategory
+  title: string
+  skillLevel: SkillLevel
+  coach: string
   capacity: number
+  price: number
   startHour: number
   endHour: number
+}
+
+const sessionTypeDefaults: Record<
+  StaffSessionCategory,
+  Pick<StaffSessionDraft, 'title' | 'skillLevel' | 'coach' | 'capacity' | 'price'>
+> = {
+  'Open play': { title: 'Evening Open Play', skillLevel: 'Beginner', coach: '', capacity: 8, price: 200 },
+  Clinic: { title: 'Beginner Clinic', skillLevel: 'Beginner', coach: '', capacity: 8, price: 350 },
+  Private: { title: 'Private Lesson', skillLevel: 'All levels', coach: '', capacity: 1, price: 900 },
+}
+
+function newSessionDraft(category: StaffSessionCategory): StaffSessionDraft {
+  return { category, ...sessionTypeDefaults[category], startHour: 20, endHour: 22 }
 }
 
 type StaffRequestSelection = { kind: 'saved'; reference: string }
@@ -621,11 +639,9 @@ function App() {
   const [staffSessionNotice, setStaffSessionNotice] = useState('')
   const [showAddSessionForm, setShowAddSessionForm] = useState(false)
   const [staffSessionError, setStaffSessionError] = useState('')
-  const [staffSessionDraft, setStaffSessionDraft] = useState<StaffSessionDraft>({
-    capacity: 8,
-    startHour: 20,
-    endHour: 22,
-  })
+  const [staffSessionDraft, setStaffSessionDraft] = useState<StaffSessionDraft>(() =>
+    newSessionDraft('Open play'),
+  )
   const [requests, setRequests] = useState<DemoRequest[]>([])
   const [availabilityData, setAvailabilityData] = useState<{ date: string; courts: ApiCourt[] } | null>(null)
   const availability = availabilityData?.date === date ? availabilityData.courts : []
@@ -2024,7 +2040,7 @@ function App() {
   function toggleStaffSessionForm() {
     setStaffSessionError('')
     if (!showAddSessionForm) {
-      setStaffSessionDraft({ capacity: 8, startHour: 20, endHour: 22 })
+      setStaffSessionDraft(newSessionDraft('Open play'))
     }
     setShowAddSessionForm(!showAddSessionForm)
   }
@@ -2069,6 +2085,16 @@ function App() {
       return
     }
 
+    const coachName = category === 'Open play' ? '' : String(formData.get('coach') ?? '').trim()
+    if (category !== 'Open play' && !coachName) {
+      setStaffSessionError('Enter the coach for a clinic or private lesson.')
+      return
+    }
+    if (category === 'Private' && capacity !== 1) {
+      setStaffSessionError('A private lesson has exactly one spot.')
+      return
+    }
+
     const apiCategory = { 'Open play': 'open_play', Clinic: 'clinic', Private: 'private' } as const
     try {
       const created = await api.staffCreateSession({
@@ -2081,7 +2107,7 @@ function App() {
         skill_level: skillLevel,
         capacity,
         price: price.toFixed(2),
-        coach: String(formData.get('coach') ?? '').trim(),
+        coach: coachName,
       })
       setStaffSessions((current) => [...current, staffSessionFromApi(created)])
       setShowAddSessionForm(false)
@@ -2869,7 +2895,7 @@ function App() {
                           </div>
                           <button
                             type="button"
-                            className="staff-free-spot"
+                            className="staff-cancel-session"
                             onClick={() => void cancelStaffSession(session.id)}
                           >
                             Cancel session
@@ -2890,7 +2916,19 @@ function App() {
                       <div className="staff-session-form-fields">
                         <label>
                           <span>Type</span>
-                          <select name="category" defaultValue="Open play">
+                          <select
+                            name="category"
+                            value={staffSessionDraft.category}
+                            onChange={(event) => {
+                              const next = event.target.value as StaffSessionCategory
+                              setStaffSessionError('')
+                              setStaffSessionDraft((current) => ({
+                                ...newSessionDraft(next),
+                                startHour: current.startHour,
+                                endHour: current.endHour,
+                              }))
+                            }}
+                          >
                             <option value="Open play">Open play</option>
                             <option value="Clinic">Clinic</option>
                             <option value="Private">Private lesson</option>
@@ -2898,11 +2936,12 @@ function App() {
                         </label>
                         <label>
                           <span>Title</span>
-                          <input name="title" defaultValue="Evening Open Play" required />
-                        </label>
-                        <label>
-                          <span>Coach (optional)</span>
-                          <input name="coach" />
+                          <input
+                            name="title"
+                            value={staffSessionDraft.title}
+                            onChange={(event) => setStaffSessionDraft((current) => ({ ...current, title: event.target.value }))}
+                            required
+                          />
                         </label>
                         <label>
                           <span>Court</span>
@@ -2912,19 +2951,27 @@ function App() {
                         </label>
                         <label>
                           <span>Skill level</span>
-                          <select name="skillLevel" defaultValue="Beginner">
+                          <select
+                            name="skillLevel"
+                            value={staffSessionDraft.skillLevel}
+                            onChange={(event) => setStaffSessionDraft((current) => ({
+                              ...current,
+                              skillLevel: event.target.value as SkillLevel,
+                            }))}
+                          >
                             {(['All levels', 'Beginner', 'Intermediate', 'Advanced'] as const).map((level) => (
                               <option key={level} value={level}>{level}</option>
                             ))}
                           </select>
                         </label>
                         <label>
-                          <span>Capacity</span>
+                          <span>{staffSessionDraft.category === 'Private' ? 'Capacity (one-on-one)' : 'Capacity'}</span>
                           <input
                             type="number"
                             name="capacity"
                             min="1"
                             step="1"
+                            readOnly={staffSessionDraft.category === 'Private'}
                             value={staffSessionDraft.capacity}
                             onChange={(event) => setStaffSessionDraft((current) => ({
                               ...current,
@@ -2933,9 +2980,31 @@ function App() {
                           />
                         </label>
                         <label>
-                          <span>Price per person</span>
-                          <input type="number" name="price" min="0" step="1" defaultValue="200" />
+                          <span>{staffSessionDraft.category === 'Private' ? 'Price per lesson' : 'Price per person'}</span>
+                          <input
+                            type="number"
+                            name="price"
+                            min="0"
+                            step="1"
+                            value={staffSessionDraft.price}
+                            onChange={(event) => setStaffSessionDraft((current) => ({
+                              ...current,
+                              price: Number(event.target.value),
+                            }))}
+                          />
                         </label>
+                        {staffSessionDraft.category !== 'Open play' && (
+                          <label>
+                            <span>Coach</span>
+                            <input
+                              name="coach"
+                              placeholder="Coach name"
+                              value={staffSessionDraft.coach}
+                              onChange={(event) => setStaffSessionDraft((current) => ({ ...current, coach: event.target.value }))}
+                              required
+                            />
+                          </label>
+                        )}
                         <label>
                           <span>Starts</span>
                           <select

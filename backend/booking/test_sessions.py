@@ -122,6 +122,7 @@ class SessionApiTests(APITestCase):
                 'title': 'Clash',
                 'capacity': 4,
                 'price': '100.00',
+                'coach': 'Coach Ana',
             },
             format='json',
         )
@@ -130,6 +131,35 @@ class SessionApiTests(APITestCase):
         deleted = self.client.delete(reverse('staff-session-delete', kwargs={'session_id': self.session_id}))
         self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
         self.assertEqual(CourtTimeReservation.objects.count(), 0)
+
+    def test_session_type_rules_for_coach_and_private_capacity(self):
+        self.client.force_authenticate(user=self.staff)
+        base = {
+            'date': self.date,
+            'court_id': self.court.id,
+            'start_hour': 8,
+            'end_hour': 9,
+            'title': 'Lesson',
+            'price': '900.00',
+        }
+        url = reverse('staff-sessions')
+        no_coach = self.client.post(url, {**base, 'category': 'clinic', 'capacity': 4}, format='json')
+        self.assertEqual(no_coach.status_code, status.HTTP_400_BAD_REQUEST)
+        big_private = self.client.post(
+            url, {**base, 'category': 'private', 'capacity': 2, 'coach': 'Coach Marco'}, format='json'
+        )
+        self.assertEqual(big_private.status_code, status.HTTP_400_BAD_REQUEST)
+        private = self.client.post(
+            url, {**base, 'category': 'private', 'capacity': 1, 'coach': 'Coach Marco'}, format='json'
+        )
+        self.assertEqual(private.status_code, status.HTTP_201_CREATED)
+        open_play = self.client.post(
+            url,
+            {**base, 'start_hour': 10, 'end_hour': 11, 'category': 'open_play', 'capacity': 8, 'coach': 'Ignored'},
+            format='json',
+        )
+        self.assertEqual(open_play.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(open_play.data['coach'], '')
 
     def test_registration_reference_lookup_needs_matching_mobile(self):
         registration = self.register('Ana', '0917 000 0001')

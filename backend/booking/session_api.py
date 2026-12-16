@@ -97,6 +97,17 @@ class SessionCreateSerializer(serializers.Serializer):
     coach = serializers.CharField(max_length=80, required=False, allow_blank=True, default='')
     description = serializers.CharField(max_length=300, required=False, allow_blank=True, default='')
 
+    def validate(self, attrs):
+        category = attrs['category']
+        coach = attrs.get('coach', '').strip()
+        if category == Session.Category.OPEN_PLAY:
+            attrs['coach'] = ''
+        elif not coach:
+            raise serializers.ValidationError({'coach': 'A coach is required for clinics and private lessons.'})
+        if category == Session.Category.PRIVATE and attrs['capacity'] != 1:
+            raise serializers.ValidationError({'capacity': 'A private lesson has exactly one spot.'})
+        return attrs
+
 
 class PublicSessionListView(APIView):
     permission_classes = (AllowAny,)
