@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from booking.models import Court, InventoryItem, Session, Venue
 from booking.services import BookingRuleError
-from booking.session_services import create_session
+from booking.session_services import create_session, register_for_session
 
 
 class Command(BaseCommand):
@@ -92,16 +92,22 @@ class Command(BaseCommand):
             return
         today = timezone.localdate()
         plan = (
-            (1, 'Court 4', 9, 12, 'open_play', 'Beginner Open Play', 'Beginner', 12, '300.00', ''),
-            (1, 'Court 2', 18, 21, 'open_play', 'Intermediate Rally Night', 'Intermediate', 12, '250.00', ''),
-            (2, 'Court 1', 20, 22, 'open_play', 'Advanced Challenge Court', 'Advanced', 8, '300.00', ''),
-            (2, 'Court 3', 14, 16, 'clinic', 'Beginner Clinic', 'Beginner', 8, '350.00', 'Coach Ana'),
-            (3, 'Court 1', 16, 17, 'private', 'Private lesson', 'All levels', 1, '900.00', 'Coach Marco'),
+            (1, 'Court 4', 9, 12, 'open_play', 'Beginner Open Play', 'Beginner', 8, '300.00', '',
+             'New to pickleball? Build confidence with scoring and basic shots.', 6),
+            (1, 'Court 2', 18, 21, 'open_play', 'Intermediate Rally Night', 'Intermediate', 6, '250.00', '',
+             'Comfortable with the rules and able to sustain a rally.', 1),
+            (1, 'Court 1', 20, 22, 'open_play', 'Advanced Challenge Court', 'Advanced', 4, '300.00', '',
+             'Experienced players looking for faster, more competitive games.', 4),
+            (2, 'Court 3', 14, 16, 'clinic', 'Beginner Clinic', 'Beginner', 8, '350.00', 'Coach Ana',
+             'Learn grips, dinking and serving in a small group.', 4),
+            (3, 'Court 1', 16, 17, 'private', 'Private lesson with Coach Marco', 'All levels', 1, '900.00',
+             'Coach Marco', 'One-on-one coaching tailored to your game.', 0),
         )
-        for offset, court_name, start, end, category, title, level, capacity, price, coach in plan:
+        number = 0
+        for offset, court_name, start, end, category, title, level, capacity, price, coach, text, filled in plan:
             court = Court.objects.get(name=court_name)
             try:
-                create_session(
+                session = create_session(
                     date=today + timedelta(days=offset),
                     court_id=court.id,
                     start_hour=start,
@@ -112,6 +118,14 @@ class Command(BaseCommand):
                     capacity=capacity,
                     price=price,
                     coach=coach,
+                    description=text,
                 )
+                for index in range(filled):
+                    number += 1
+                    register_for_session(
+                        session_id=session.id,
+                        player_name=f'Demo Player {index + 1}',
+                        mobile=f'6390000{number:05d}',
+                    )
             except BookingRuleError as error:
                 self.stdout.write(f'Skipped session "{title}": {error}')
