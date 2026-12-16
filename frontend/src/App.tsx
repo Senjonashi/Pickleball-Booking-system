@@ -148,7 +148,7 @@ type StaffSessionParticipant = {
   id: string
   name: string
   reference: string
-  status: 'Pending' | 'Confirmed' | 'Checked in' | 'Waitlisted'
+  status: 'Pending' | 'Confirmed' | 'Checked in' | 'Waitlisted' | 'Declined' | 'Cancelled'
   waitlistPosition?: number
 }
 
@@ -509,7 +509,9 @@ function staffSessionFromApi(session: ApiSession): StaffSession {
     confirmed: 'Confirmed',
     checked_in: 'Checked in',
     waitlisted: 'Waitlisted',
-    released: 'Waitlisted',
+    released: 'Cancelled',
+    declined: 'Declined',
+    cancelled: 'Cancelled',
   } as const
   return {
     id: String(session.id),
@@ -2103,7 +2105,7 @@ function App() {
   async function runStaffRegistrationAction(
     sessionId: string,
     participantId: string,
-    action: 'confirm' | 'check_in' | 'undo_check_in' | 'release' | 'promote',
+    action: 'confirm' | 'decline' | 'check_in' | 'undo_check_in' | 'release' | 'promote',
   ) {
     try {
       const updated = staffSessionFromApi(await api.staffRegistrationAction(Number(participantId), action))
@@ -2213,7 +2215,7 @@ function App() {
           <p className="eyebrow">SESSION REFERENCE</p>
           <h2>{sessionLookupResult.reference}</h2>
         </div>
-        <span className={`request-status status-${sessionLookupResult.status === 'waitlisted' ? 'pending' : sessionLookupResult.status === 'released' ? 'declined' : 'confirmed'}`}>
+        <span className={`request-status status-${sessionLookupResult.status === 'waitlisted' || sessionLookupResult.status === 'requested' ? 'pending' : ['released', 'declined', 'cancelled'].includes(sessionLookupResult.status) ? 'declined' : 'confirmed'}`}>
           {sessionLookupResult.status.replace('_', ' ').toUpperCase()}
         </span>
       </div>
@@ -2874,7 +2876,10 @@ function App() {
                   <div className="staff-session-cards">
                     {visibleStaffSessions.map((session) => {
                       const reserved = session.participants.filter(
-                        (participant) => participant.status !== 'Waitlisted',
+                        (participant) =>
+                          participant.status !== 'Waitlisted' &&
+                          participant.status !== 'Declined' &&
+                          participant.status !== 'Cancelled',
                       ).length
                       const pending = session.participants.filter(
                         (participant) => participant.status === 'Pending',
@@ -2920,47 +2925,64 @@ function App() {
                                   </div>
                                   <div className="staff-session-participant-actions">
                                     {participant.status === 'Pending' && (
-                                      <button
-                                        type="button"
-                                        onClick={() => void runStaffRegistrationAction(session.id, participant.id, 'confirm')}
-                                      >
-                                        Confirm
-                                      </button>
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => void runStaffRegistrationAction(session.id, participant.id, 'confirm')}
+                                        >
+                                          Confirm
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="staff-free-spot"
+                                          onClick={() => void runStaffRegistrationAction(session.id, participant.id, 'decline')}
+                                        >
+                                          Decline
+                                        </button>
+                                      </>
                                     )}
-                                    {participant.status === 'Waitlisted' ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => void runStaffRegistrationAction(session.id, participant.id, 'promote')}
-                                      >
-                                        Promote
-                                      </button>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        className={participant.status === 'Checked in' ? 'staff-checked-in' : undefined}
-                                        aria-pressed={participant.status === 'Checked in'}
-                                        onClick={() =>
-                                          void runStaffRegistrationAction(
-                                            session.id,
-                                            participant.id,
-                                            participant.status === 'Checked in' ? 'undo_check_in' : 'check_in',
-                                          )
-                                        }
-                                      >
-                                        {participant.status === 'Checked in' ? 'Arrived' : 'Check in'}
-                                      </button>
+                                    {participant.status === 'Waitlisted' && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => void runStaffRegistrationAction(session.id, participant.id, 'promote')}
+                                        >
+                                          Promote
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="staff-free-spot"
+                                          onClick={() => void runStaffRegistrationAction(session.id, participant.id, 'release')}
+                                        >
+                                          Remove
+                                        </button>
+                                      </>
                                     )}
-                                    <button
-                                      type="button"
-                                      className="staff-free-spot"
-                                      onClick={() => void runStaffRegistrationAction(session.id, participant.id, 'release')}
-                                    >
-                                      {participant.status === 'Waitlisted'
-                                        ? 'Remove'
-                                        : participant.status === 'Pending'
-                                          ? 'Decline'
-                                          : 'Free spot'}
-                                    </button>
+                                    {(participant.status === 'Confirmed' || participant.status === 'Checked in') && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className={participant.status === 'Checked in' ? 'staff-checked-in' : undefined}
+                                          aria-pressed={participant.status === 'Checked in'}
+                                          onClick={() =>
+                                            void runStaffRegistrationAction(
+                                              session.id,
+                                              participant.id,
+                                              participant.status === 'Checked in' ? 'undo_check_in' : 'check_in',
+                                            )
+                                          }
+                                        >
+                                          {participant.status === 'Checked in' ? 'Arrived' : 'Check in'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="staff-free-spot"
+                                          onClick={() => void runStaffRegistrationAction(session.id, participant.id, 'release')}
+                                        >
+                                          Free spot
+                                        </button>
+                                      </>
+                                    )}
                                   </div>
                                 </div>
                               ))

@@ -276,6 +276,8 @@ class SessionRegistration(models.Model):
         CHECKED_IN = 'checked_in', 'Checked in'
         WAITLISTED = 'waitlisted', 'Waitlisted'
         RELEASED = 'released', 'Released'
+        DECLINED = 'declined', 'Declined'
+        CANCELLED = 'cancelled', 'Cancelled'
 
     session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name='registrations')
     reference = models.CharField(max_length=24, unique=True)

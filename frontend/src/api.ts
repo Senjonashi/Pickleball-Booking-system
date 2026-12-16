@@ -72,7 +72,7 @@ export type ApiRegistration = {
   reference: string
   player_name: string
   mobile: string
-  status: 'requested' | 'confirmed' | 'checked_in' | 'waitlisted' | 'released'
+  status: 'requested' | 'confirmed' | 'checked_in' | 'waitlisted' | 'released' | 'declined' | 'cancelled'
   waitlist_position: number | null
 }
 
@@ -170,7 +170,7 @@ export const api = {
   staffDeleteSession: (sessionId: number) => request(`/staff/sessions/${sessionId}/`, { method: 'DELETE' }),
   staffRegistrationAction: (
     registrationId: number,
-    action: 'confirm' | 'check_in' | 'undo_check_in' | 'release' | 'promote',
+    action: 'confirm' | 'decline' | 'check_in' | 'undo_check_in' | 'release' | 'promote',
   ) => post<ApiSession>(`/staff/session-registrations/${registrationId}/${action}/`),
   staffUpdateVenue: (payload: Partial<Omit<ApiVenue, 'contact_phone' | 'contact_email'>>) =>
     request<ApiVenue>('/staff/venue/', { method: 'PATCH', body: JSON.stringify(payload) }),

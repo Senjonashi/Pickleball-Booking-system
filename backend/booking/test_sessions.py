@@ -88,7 +88,7 @@ class SessionApiTests(APITestCase):
         statuses = {item['id']: item['status'] for item in promoted.data['registrations']}
         self.assertEqual(statuses[first.data['id']], SessionRegistration.Status.CHECKED_IN)
         self.assertEqual(statuses[third.data['id']], SessionRegistration.Status.CONFIRMED)
-        self.assertNotIn(second.data['id'], statuses)
+        self.assertEqual(statuses[second.data['id']], SessionRegistration.Status.CANCELLED)
 
     def test_session_hours_block_private_bookings_until_session_is_cancelled(self):
         self.assertEqual(

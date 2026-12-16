@@ -73,8 +73,6 @@ class Command(BaseCommand):
                 },
             )
 
-        self.seed_sessions()
-
         staff_username = os.environ.get('DEMO_STAFF_USERNAME')
         staff_password = os.environ.get('DEMO_STAFF_PASSWORD')
         if staff_username and staff_password:

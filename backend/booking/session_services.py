@@ -171,7 +171,8 @@ def change_registration(registration_id: int, action: str) -> SessionRegistratio
         'confirm': ((Status.REQUESTED,), Status.CONFIRMED),
         'check_in': ((Status.REQUESTED, Status.CONFIRMED), Status.CHECKED_IN),
         'undo_check_in': ((Status.CHECKED_IN,), Status.CONFIRMED),
-        'release': (ACTIVE, Status.RELEASED),
+        'decline': ((Status.REQUESTED,), Status.DECLINED),
+        'release': (ACTIVE, Status.CANCELLED),
         'promote': ((Status.WAITLISTED,), Status.CONFIRMED),
     }
     if action not in transitions:
