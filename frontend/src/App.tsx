@@ -7,6 +7,7 @@ import {
   type ApiBookingPayload,
   type ApiCourt,
   type ApiInventoryItem,
+  type ApiSession,
   type ApiVenue,
 } from './api'
 
@@ -99,6 +100,9 @@ type VenueProfile = {
 
 type SessionCard = {
   id: string
+  date: string
+  category: ApiSession['category']
+  waitlistCount: number
   level: SkillLevel
   title: string
   time: string
@@ -141,7 +145,8 @@ type StaffSessionParticipant = {
   id: string
   name: string
   reference: string
-  status: 'Confirmed' | 'Checked in' | 'Waitlisted'
+  status: 'Pending' | 'Confirmed' | 'Checked in' | 'Waitlisted'
+  waitlistPosition?: number
 }
 
 type StaffSession = {
@@ -211,7 +216,6 @@ const hours = {
 const staffDemoEvents: StaffCalendarEvent[] = []
 const unavailable: Record<number, Record<number, SlotStatus>> = {}
 const staffRequestDrawerSessionKey = 'mactan-demo-staff-request-drawer'
-const staffSessionsStorageKey = 'mactan-demo-staff-sessions'
 const venueProfileStorageKey = 'mactan-demo-venue-profile'
 const courtSettingsStorageKey = 'mactan-demo-court-settings'
 const inventorySettingsStorageKey = 'mactan-demo-inventory-settings'
@@ -231,138 +235,24 @@ const defaultInventorySettings: InventorySettings = {
   ballMachines: { rate: ballMachineRate, stock: 1, available: true },
 }
 
-const openPlaySessions: SessionCard[] = [
-  {
-    id: 'beginner-open-play',
-    level: 'Beginner',
-    title: 'Beginner Open Play',
-    time: '9:00 AM–12:00 PM',
-    court: 'Court 4',
-    price: 300,
-    spotsRemaining: 2,
-    description: 'New to pickleball? Build confidence and enjoy friendly rallies.',
-    action: 'Request a spot',
-  },
-  {
-    id: 'intermediate-rally-night',
-    level: 'Intermediate',
-    title: 'Intermediate Rally Night',
-    time: '6:00 PM–9:00 PM',
-    court: 'Court 2',
-    price: 250,
-    spotsRemaining: 5,
-    description: 'Comfortable with the rules and ready for faster rallies.',
-    action: 'Request a spot',
-  },
-  {
-    id: 'advanced-challenge-court',
-    level: 'Advanced',
-    title: 'Advanced Challenge Court',
-    time: '8:00 PM–10:00 PM',
-    court: 'Court 1',
-    price: 300,
-    spotsRemaining: 0,
-    description: 'Experienced players looking for fast, competitive games.',
-    action: 'Join waitlist',
-  },
-]
-
-const coachingSessions: SessionCard[] = [
-  {
-    id: 'beginner-clinic',
-    level: 'Beginner',
-    title: 'Beginner Clinic',
-    time: '2:00 PM–4:00 PM',
-    court: 'Court 3',
-    price: 350,
-    spotsRemaining: 4,
-    coach: 'Coach Ana',
-    action: 'Request a spot',
-  },
-  {
-    id: 'private-lesson-marco',
-    level: 'All levels',
-    title: 'Private lesson with Coach Marco',
-    time: '4:00 PM–5:00 PM',
-    court: 'Court 1',
-    price: 900,
-    spotsRemaining: 1,
-    coach: 'Coach Marco',
-    action: 'Request lesson',
-  },
-]
-
-function makeDemoParticipants(prefix: string, label: string, count: number): StaffSessionParticipant[] {
-  return Array.from({ length: count }, (_, index) => ({
-    id: `${prefix}-${index + 1}`,
-    name: `${label} ${index + 1}`,
-    reference: `MPC-${prefix.toUpperCase()}-20261121-${String(index + 1).padStart(3, '0')}`,
-    status: 'Confirmed' as const,
-  }))
+function sessionCardFromApi(session: ApiSession): SessionCard {
+  const level = (['Beginner', 'Intermediate', 'Advanced'] as const).find((item) => item === session.skill_level)
+  return {
+    id: String(session.id),
+    date: session.date,
+    category: session.category,
+    level: level ?? 'All levels',
+    title: session.title,
+    time: `${formatClockTime(session.start_hour)}–${formatClockTime(session.end_hour)}`,
+    court: session.court_name,
+    price: Number(session.price),
+    spotsRemaining: session.spots_remaining,
+    waitlistCount: session.waitlist_count,
+    description: session.description || undefined,
+    coach: session.coach || undefined,
+    action: session.category === 'private' ? 'Request lesson' : 'Request a spot',
+  }
 }
-
-const demoStaffSessions: StaffSession[] = [
-  {
-    id: 'staff-beginner-open-play',
-    category: 'Open play',
-    title: 'Beginner Open Play',
-    courtId: 4,
-    skillLevel: 'Beginner',
-    capacity: 8,
-    price: 300,
-    startHour: 18,
-    endHour: 20,
-    participants: makeDemoParticipants('beginner-player', 'Demo Player', 6),
-  },
-  {
-    id: 'staff-intermediate-rally',
-    category: 'Open play',
-    title: 'Intermediate Rally Night',
-    courtId: 2,
-    skillLevel: 'Intermediate',
-    capacity: 6,
-    price: 250,
-    startHour: 18,
-    endHour: 20,
-    participants: makeDemoParticipants('rally-player', 'Rally Player', 3),
-  },
-  {
-    id: 'staff-advanced-challenge',
-    category: 'Open play',
-    title: 'Advanced Challenge Court',
-    courtId: 1,
-    skillLevel: 'Advanced',
-    capacity: 4,
-    price: 300,
-    startHour: 20,
-    endHour: 22,
-    participants: makeDemoParticipants('advanced-player', 'Advanced Player', 4),
-  },
-  {
-    id: 'staff-beginner-clinic',
-    category: 'Clinic',
-    title: 'Beginner Clinic',
-    courtId: 3,
-    skillLevel: 'Beginner',
-    capacity: 8,
-    price: 350,
-    startHour: 14,
-    endHour: 16,
-    participants: [],
-  },
-  {
-    id: 'staff-private-lesson',
-    category: 'Private',
-    title: 'Private lesson with Coach Marco',
-    courtId: 1,
-    skillLevel: 'All levels',
-    capacity: 1,
-    price: 900,
-    startHour: 16,
-    endHour: 17,
-    participants: [],
-  },
-]
 
 function emptyEquipmentSelection(): EquipmentSelection {
   return { paddles: 0, ballPacks: 0, beginnerBundle: false }
@@ -571,13 +461,35 @@ function getStoredStaffRequestDrawer(): StaffRequestSelection | null {
   return null
 }
 
-function getStaffSessions(): StaffSession[] {
-  const saved = localStorage.getItem(staffSessionsStorageKey)
-  return saved ? (JSON.parse(saved) as StaffSession[]) : demoStaffSessions
-}
-
-function saveStaffSessions(sessions: StaffSession[]) {
-  localStorage.setItem(staffSessionsStorageKey, JSON.stringify(sessions))
+function staffSessionFromApi(session: ApiSession): StaffSession {
+  const categories = { open_play: 'Open play', clinic: 'Clinic', private: 'Private' } as const
+  const levels: SkillLevel[] = ['Beginner', 'Intermediate', 'Advanced']
+  const statuses = {
+    requested: 'Pending',
+    confirmed: 'Confirmed',
+    checked_in: 'Checked in',
+    waitlisted: 'Waitlisted',
+    released: 'Waitlisted',
+  } as const
+  return {
+    id: String(session.id),
+    date: session.date,
+    category: categories[session.category],
+    title: session.title,
+    courtId: session.court_id,
+    skillLevel: levels.find((level) => level === session.skill_level) ?? 'All levels',
+    capacity: session.capacity,
+    price: Number(session.price),
+    startHour: session.start_hour,
+    endHour: session.end_hour,
+    participants: (session.registrations ?? []).map((registration) => ({
+      id: String(registration.id),
+      name: registration.player_name,
+      reference: registration.reference,
+      status: statuses[registration.status],
+      waitlistPosition: registration.waitlist_position ?? undefined,
+    })),
+  }
 }
 
 function getVenueProfile(): VenueProfile {
@@ -711,7 +623,9 @@ function App() {
   const [staffBlockEndHour, setStaffBlockEndHour] = useState(14)
   const [staffActionError, setStaffActionError] = useState('')
   const [staffBlocks, setStaffBlocks] = useState<StaffTimeBlock[]>([])
-  const [staffSessions, setStaffSessions] = useState<StaffSession[]>(() => getStaffSessions())
+  const [staffSessions, setStaffSessions] = useState<StaffSession[]>([])
+  const [staffSessionsReload, setStaffSessionsReload] = useState(0)
+  const [staffSessionNotice, setStaffSessionNotice] = useState('')
   const [showAddSessionForm, setShowAddSessionForm] = useState(false)
   const [staffSessionError, setStaffSessionError] = useState('')
   const [staffSessionDraft, setStaffSessionDraft] = useState<StaffSessionDraft>({
@@ -746,14 +660,15 @@ function App() {
   const [lookupMobile, setLookupMobile] = useState('')
   const [lookupResult, setLookupResult] = useState<DemoRequest | null | undefined>(undefined)
   const [skill, setSkill] = useState<SkillLevel>('All levels')
-  const [sessionDate, setSessionDate] = useState(date)
+  const [sessionDate, setSessionDate] = useState(() => localDateString(new Date(Date.now() + 86400000)))
   const [sessionOpenId, setSessionOpenId] = useState<string | null>(null)
   const [sessionName, setSessionName] = useState('')
   const [sessionMobile, setSessionMobile] = useState('')
   const [sessionFormError, setSessionFormError] = useState('')
-  const [sessionRegistrations, setSessionRegistrations] = useState<
-    Record<string, { mobiles: string[]; used: number; waitlisted: number }>
-  >({})
+  const [sessionBusy, setSessionBusy] = useState(false)
+  const [sessionCards, setSessionCards] = useState<SessionCard[]>([])
+  const [sessionsState, setSessionsState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [sessionsReload, setSessionsReload] = useState(0)
   const [sessionResults, setSessionResults] = useState<
     Record<string, { reference: string; status: 'Pending' | 'Waitlisted'; message: string }>
   >({})
@@ -1201,6 +1116,40 @@ function App() {
       cancelled = true
     }
   }, [date, applyAvailability])
+
+  useEffect(() => {
+    if (page !== 'open-play' && page !== 'coaching') return
+    let cancelled = false
+    api
+      .sessions(page === 'open-play' ? 'open_play' : 'coaching')
+      .then((items) => {
+        if (cancelled) return
+        setSessionCards(items.map(sessionCardFromApi))
+        setSessionsState('ready')
+      })
+      .catch(() => {
+        if (!cancelled) setSessionsState('error')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [page, sessionsReload])
+
+  useEffect(() => {
+    if (!staffUser) return
+    let cancelled = false
+    api
+      .staffSessions(staffDate)
+      .then((items) => {
+        if (!cancelled) setStaffSessions(items.map(staffSessionFromApi))
+      })
+      .catch((error) => {
+        if (!cancelled) handleStaffDataError(error)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [staffUser, staffDate, staffSessionsReload, handleStaffDataError])
 
   useEffect(() => {
     if (!staffUser) return
@@ -2018,36 +1967,29 @@ function App() {
       })
   }
 
-  function updateStaffSession(
+  async function runStaffRegistrationAction(
     sessionId: string,
-    update: (session: StaffSession) => StaffSession,
+    participantId: string,
+    action: 'confirm' | 'check_in' | 'undo_check_in' | 'release' | 'promote',
   ) {
-    const updatedSessions = staffSessions.map((session) =>
-      session.id === sessionId ? update(session) : session,
-    )
-    saveStaffSessions(updatedSessions)
-    setStaffSessions(updatedSessions)
+    try {
+      const updated = staffSessionFromApi(await api.staffRegistrationAction(Number(participantId), action))
+      setStaffSessions((current) => current.map((session) => (session.id === sessionId ? updated : session)))
+      setStaffSessionNotice('')
+    } catch (error) {
+      setStaffSessionNotice(errorMessage(error))
+      setStaffSessionsReload((count) => count + 1)
+    }
   }
 
-  function toggleStaffParticipantCheckIn(sessionId: string, participantId: string) {
-    updateStaffSession(sessionId, (session) => ({
-      ...session,
-      participants: session.participants.map((participant) =>
-        participant.id === participantId
-          ? {
-              ...participant,
-              status: participant.status === 'Checked in' ? 'Confirmed' : 'Checked in',
-            }
-          : participant,
-      ),
-    }))
-  }
-
-  function freeStaffSessionSpot(sessionId: string, participantId: string) {
-    updateStaffSession(sessionId, (session) => ({
-      ...session,
-      participants: session.participants.filter((participant) => participant.id !== participantId),
-    }))
+  async function cancelStaffSession(sessionId: string) {
+    try {
+      await api.staffDeleteSession(Number(sessionId))
+      setStaffSessions((current) => current.filter((session) => session.id !== sessionId))
+      setStaffSessionNotice('')
+    } catch (error) {
+      setStaffSessionNotice(errorMessage(error))
+    }
   }
 
   function toggleStaffSessionForm() {
@@ -2058,7 +2000,7 @@ function App() {
     setShowAddSessionForm(!showAddSessionForm)
   }
 
-  function addStaffSession(event: FormEvent<HTMLFormElement>) {
+  async function addStaffSession(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const formData = new FormData(event.currentTarget)
     const categoryOptions: StaffSessionCategory[] = ['Open play', 'Clinic', 'Private']
@@ -2098,24 +2040,27 @@ function App() {
       return
     }
 
-    const session: StaffSession = {
-      id: `session-${Date.now()}`,
-      date: staffDate,
-      category,
-      title,
-      courtId: court.id,
-      skillLevel,
-      capacity,
-      price,
-      startHour,
-      endHour,
-      participants: [],
+    const apiCategory = { 'Open play': 'open_play', Clinic: 'clinic', Private: 'private' } as const
+    try {
+      const created = await api.staffCreateSession({
+        date: staffDate,
+        court_id: court.id,
+        start_hour: startHour,
+        end_hour: endHour,
+        category: apiCategory[category],
+        title,
+        skill_level: skillLevel,
+        capacity,
+        price: price.toFixed(2),
+        coach: String(formData.get('coach') ?? '').trim(),
+      })
+      setStaffSessions((current) => [...current, staffSessionFromApi(created)])
+      setShowAddSessionForm(false)
+      setStaffSessionError('')
+      setStaffSessionsReload((count) => count + 1)
+    } catch (error) {
+      setStaffSessionError(errorMessage(error))
     }
-    const updatedSessions = [...staffSessions, session]
-    saveStaffSessions(updatedSessions)
-    setStaffSessions(updatedSessions)
-    setShowAddSessionForm(false)
-    setStaffSessionError('')
   }
 
   function jumpToStaffHour(hourValue: string) {
@@ -2196,8 +2141,20 @@ function App() {
     </section>
   )
 
+  const sessionsInDate = sessionCards.filter((session) => session.date === sessionDate)
+  const sessionsStatusMessage =
+    sessionsState === 'loading' ? (
+      <p className="session-status" role="status">Loading sessions…</p>
+    ) : sessionsState === 'error' ? (
+      <p className="session-status session-form-error" role="alert">
+        Could not load sessions. Check that the booking server is running, then try again.
+      </p>
+    ) : sessionsInDate.length === 0 ? (
+      <p className="session-status" role="status">No sessions are scheduled for this date. Try another day.</p>
+    ) : null
+
   function sessionSpots(session: SessionCard) {
-    return Math.max(0, session.spotsRemaining - (sessionRegistrations[session.id]?.used ?? 0))
+    return session.spotsRemaining
   }
 
   function sessionActionLabel(session: SessionCard) {
@@ -2212,7 +2169,7 @@ function App() {
     setSessionFormError('')
   }
 
-  function submitSessionRegistration(session: SessionCard, prefix: string, event: FormEvent<HTMLFormElement>) {
+  async function submitSessionRegistration(session: SessionCard, event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const name = sessionName.trim()
     const mobile = sessionMobile.replace(/[\s-]/g, '')
@@ -2224,44 +2181,37 @@ function App() {
       setSessionFormError('Enter a valid mobile number, e.g. 09XXXXXXXXX.')
       return
     }
-    const normalized = mobile.startsWith('09') ? `63${mobile.slice(1)}` : mobile
-    const current = sessionRegistrations[session.id] ?? { mobiles: [], used: 0, waitlisted: 0 }
-    if (current.mobiles.includes(normalized)) {
-      setSessionFormError('This mobile number already has an active registration for this session.')
-      return
+    setSessionBusy(true)
+    try {
+      const registration = await api.registerSession(Number(session.id), { player_name: name, mobile })
+      const waitlisted = registration.status === 'waitlisted'
+      setSessionResults((current) => ({
+        ...current,
+        [session.id]: waitlisted
+          ? {
+              reference: registration.reference,
+              status: 'Waitlisted',
+              message: `Session full. You joined the waitlist at position ${registration.waitlist_position ?? 1}.`,
+            }
+          : {
+              reference: registration.reference,
+              status: 'Pending',
+              message: 'Request received. The venue will confirm your spot.',
+            },
+      }))
+      setSessionFormError('')
+      setSessionName('')
+      setSessionMobile('')
+      setSessionsReload((count) => count + 1)
+    } catch (error) {
+      setSessionFormError(errorMessage(error))
+      setSessionsReload((count) => count + 1)
+    } finally {
+      setSessionBusy(false)
     }
-
-    const isWaitlist = sessionSpots(session) === 0
-    const waitlistPosition = current.waitlisted + 1
-    const reference = `MPC-${prefix}-${Math.floor(1000 + Math.random() * 9000)}`
-    setSessionRegistrations({
-      ...sessionRegistrations,
-      [session.id]: {
-        mobiles: [...current.mobiles, normalized],
-        used: isWaitlist ? current.used : current.used + 1,
-        waitlisted: isWaitlist ? waitlistPosition : current.waitlisted,
-      },
-    })
-    setSessionResults({
-      ...sessionResults,
-      [session.id]: isWaitlist
-        ? {
-            reference,
-            status: 'Waitlisted',
-            message: `Session full. You joined the waitlist at position ${waitlistPosition}.`,
-          }
-        : {
-            reference,
-            status: 'Pending',
-            message: 'Request received. The venue will confirm your spot.',
-          },
-    })
-    setSessionFormError('')
-    setSessionName('')
-    setSessionMobile('')
   }
 
-  function renderSessionRegistration(session: SessionCard, prefix: string, group: string) {
+  function renderSessionRegistration(session: SessionCard, group: string) {
     const isOpen = sessionOpenId === session.id
     const isWaitlist = sessionSpots(session) === 0
     const result = sessionResults[session.id]
@@ -2277,12 +2227,12 @@ function App() {
           {label}
         </button>
         {isOpen && (
-          <form className="session-form" onSubmit={(event) => submitSessionRegistration(session, prefix, event)}>
+          <form className="session-form" onSubmit={(event) => void submitSessionRegistration(session, event)}>
             <div className="session-form-summary">
               <small>{session.level} · {session.court}</small>
               <strong>{session.title}</strong>
               <small>
-                {formatRateDate(sessionDate)} · {session.time} · {formatMoney(session.price)} per {group}
+                {formatRateDate(session.date)} · {session.time} · {formatMoney(session.price)} per {group}
               </small>
             </div>
             <input
@@ -2301,8 +2251,8 @@ function App() {
               onChange={(event) => setSessionMobile(event.target.value)}
             />
             {sessionFormError && <p className="session-form-error" role="alert">{sessionFormError}</p>}
-            <button className="session-submit" type="submit">
-              {isWaitlist ? 'Join waitlist' : `Request spot · ${formatMoney(session.price)}`}
+            <button className="session-submit" type="submit" disabled={sessionBusy}>
+              {sessionBusy ? 'Sending…' : isWaitlist ? 'Join waitlist' : `Request spot · ${formatMoney(session.price)}`}
             </button>
           </form>
         )}
@@ -2757,6 +2707,7 @@ function App() {
                     </button>
                   </div>
 
+                  {staffSessionNotice && <p className="staff-session-no-results" role="alert">{staffSessionNotice}</p>}
                   <div className="staff-session-cards">
                     {visibleStaffSessions.map((session) => {
                       const reserved = session.participants.filter(
@@ -2794,26 +2745,51 @@ function App() {
                                 <div className="staff-session-participant" key={participant.id}>
                                   <div>
                                     <strong>{participant.name}</strong>
-                                    <small>{participant.reference} · {participant.status.toLowerCase()}</small>
+                                    <small>
+                                      {participant.reference} · {participant.status.toLowerCase()}
+                                      {participant.status === 'Waitlisted' && participant.waitlistPosition
+                                        ? ` #${participant.waitlistPosition}`
+                                        : ''}
+                                    </small>
                                   </div>
                                   <div className="staff-session-participant-actions">
-                                    <button
-                                      type="button"
-                                      className={participant.status === 'Checked in' ? 'staff-checked-in' : undefined}
-                                      aria-pressed={participant.status === 'Checked in'}
-                                      disabled={participant.status === 'Waitlisted'}
-                                      onClick={() =>
-                                        toggleStaffParticipantCheckIn(session.id, participant.id)
-                                      }
-                                    >
-                                      {participant.status === 'Checked in' ? 'Arrived' : 'Check in'}
-                                    </button>
+                                    {participant.status === 'Pending' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void runStaffRegistrationAction(session.id, participant.id, 'confirm')}
+                                      >
+                                        Confirm
+                                      </button>
+                                    )}
+                                    {participant.status === 'Waitlisted' ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => void runStaffRegistrationAction(session.id, participant.id, 'promote')}
+                                      >
+                                        Promote
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className={participant.status === 'Checked in' ? 'staff-checked-in' : undefined}
+                                        aria-pressed={participant.status === 'Checked in'}
+                                        onClick={() =>
+                                          void runStaffRegistrationAction(
+                                            session.id,
+                                            participant.id,
+                                            participant.status === 'Checked in' ? 'undo_check_in' : 'check_in',
+                                          )
+                                        }
+                                      >
+                                        {participant.status === 'Checked in' ? 'Arrived' : 'Check in'}
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       className="staff-free-spot"
-                                      onClick={() => freeStaffSessionSpot(session.id, participant.id)}
+                                      onClick={() => void runStaffRegistrationAction(session.id, participant.id, 'release')}
                                     >
-                                      Free spot
+                                      {participant.status === 'Waitlisted' ? 'Remove' : 'Free spot'}
                                     </button>
                                   </div>
                                 </div>
@@ -2824,6 +2800,13 @@ function App() {
                               </p>
                             )}
                           </div>
+                          <button
+                            type="button"
+                            className="staff-free-spot"
+                            onClick={() => void cancelStaffSession(session.id)}
+                          >
+                            Cancel session
+                          </button>
                         </article>
                       )
                     })}
@@ -2846,6 +2829,10 @@ function App() {
                         <label>
                           <span>Title</span>
                           <input name="title" defaultValue="Evening Open Play" required />
+                        </label>
+                        <label>
+                          <span>Coach (optional)</span>
+                          <input name="coach" />
                         </label>
                         <label>
                           <span>Court</span>
@@ -4377,7 +4364,8 @@ function App() {
               </div>
 
               <div className="open-play-sessions">
-                {openPlaySessions
+                {sessionsStatusMessage}
+                {sessionsInDate
                   .filter((session) => skill === 'All levels' || session.level === skill)
                   .map((session) => (
                     <article
@@ -4387,7 +4375,7 @@ function App() {
                       <p className="session-eyebrow">OPEN PLAY</p>
                       <h3>{session.title}</h3>
                       <p className="session-meta">
-                        {formatRateDate(sessionDate)} · {session.time} · {session.court}
+                        {formatRateDate(session.date)} · {session.time} · {session.court}
                       </p>
                       <div className="session-tags">
                         <span>{session.level}</span>
@@ -4397,7 +4385,7 @@ function App() {
                         </span>
                       </div>
                       <p className="session-description">{session.description}</p>
-                      {renderSessionRegistration(session, 'OP', 'player')}
+                      {renderSessionRegistration(session, 'player')}
                     </article>
                   ))}
               </div>
@@ -4426,15 +4414,16 @@ function App() {
               </div>
 
               <div className="open-play-sessions coaching-sessions">
-                {coachingSessions.map((session) => (
+                {sessionsStatusMessage}
+                {sessionsInDate.map((session) => (
                   <article
                     className={sessionOpenId === session.id ? 'open-play-session is-open' : 'open-play-session'}
                     key={session.id}
                   >
-                    <p className="session-eyebrow">{session.level === 'Beginner' ? 'BEGINNER CLINIC' : 'PRIVATE LESSON'}</p>
+                    <p className="session-eyebrow">{session.category === 'clinic' ? 'CLINIC' : 'PRIVATE LESSON'}</p>
                     <h3>{session.title}</h3>
                     <p className="session-meta">
-                      {formatRateDate(sessionDate)} · {session.time} · {session.court}
+                      {formatRateDate(session.date)} · {session.time} · {session.court}
                     </p>
                     <div className="session-tags">
                       <span>{session.level}</span>
@@ -4444,7 +4433,7 @@ function App() {
                         {sessionSpots(session)} spot{sessionSpots(session) === 1 ? '' : 's'} remaining
                       </span>
                     </div>
-                    {renderSessionRegistration(session, 'CO', 'person')}
+                    {renderSessionRegistration(session, 'person')}
                   </article>
                 ))}
               </div>

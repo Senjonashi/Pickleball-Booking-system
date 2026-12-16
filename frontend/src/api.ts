@@ -61,6 +61,48 @@ export type ApiBookingPayload = {
   quoted_total: string
 }
 
+export type ApiRegistration = {
+  id: number
+  reference: string
+  player_name: string
+  mobile: string
+  status: 'requested' | 'confirmed' | 'checked_in' | 'waitlisted' | 'released'
+  waitlist_position: number | null
+  session_id: number
+}
+
+export type ApiSession = {
+  id: number
+  date: string
+  category: 'open_play' | 'clinic' | 'private'
+  title: string
+  court_id: number
+  court_name: string
+  skill_level: string
+  capacity: number
+  price: string
+  start_hour: number
+  end_hour: number
+  coach: string
+  description: string
+  spots_remaining: number
+  waitlist_count: number
+  registrations?: ApiRegistration[]
+}
+
+export type ApiSessionPayload = {
+  date: string
+  court_id: number
+  start_hour: number
+  end_hour: number
+  category: ApiSession['category']
+  title: string
+  skill_level: string
+  capacity: number
+  price: string
+  coach?: string
+}
+
 export class ApiError extends Error {
   status: number
   body: Record<string, unknown>
@@ -103,6 +145,16 @@ export const api = {
   createBooking: (payload: ApiBookingPayload) => post<ApiBooking>('/booking-requests/', payload),
   lookupBooking: (reference: string, mobile: string) =>
     post<ApiBooking>('/booking-requests/lookup/', { reference, mobile }),
+  sessions: (kind: 'open_play' | 'coaching') => request<ApiSession[]>(`/sessions/?kind=${kind}`),
+  registerSession: (sessionId: number, payload: { player_name: string; mobile: string }) =>
+    post<ApiRegistration>(`/sessions/${sessionId}/register/`, payload),
+  staffSessions: (date?: string) => request<ApiSession[]>(`/staff/sessions/${date ? `?date=${date}` : ''}`),
+  staffCreateSession: (payload: ApiSessionPayload) => post<ApiSession>('/staff/sessions/', payload),
+  staffDeleteSession: (sessionId: number) => request(`/staff/sessions/${sessionId}/`, { method: 'DELETE' }),
+  staffRegistrationAction: (
+    registrationId: number,
+    action: 'confirm' | 'check_in' | 'undo_check_in' | 'release' | 'promote',
+  ) => post<ApiSession>(`/staff/session-registrations/${registrationId}/${action}/`),
   staffSession: () => request<{ username: string }>('/auth/session/'),
   staffLogin: async (username: string, password: string) => {
     await request('/auth/csrf/')
