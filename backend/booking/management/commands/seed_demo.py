@@ -1,9 +1,13 @@
 import os
+from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
+from django.utils import timezone
 
-from booking.models import Court, InventoryItem, Venue
+from booking.models import Court, InventoryItem, Session, Venue
+from booking.services import BookingRuleError
+from booking.session_services import create_session
 
 
 class Command(BaseCommand):
@@ -68,6 +72,8 @@ class Command(BaseCommand):
                 },
             )
 
+        self.seed_sessions()
+
         staff_username = os.environ.get('DEMO_STAFF_USERNAME')
         staff_password = os.environ.get('DEMO_STAFF_PASSWORD')
         if staff_username and staff_password:
@@ -80,3 +86,32 @@ class Command(BaseCommand):
             self.stdout.write('Set DEMO_STAFF_USERNAME and DEMO_STAFF_PASSWORD to create a staff login.')
 
         self.stdout.write(self.style.SUCCESS('Demo venue, courts, and inventory are ready.'))
+
+    def seed_sessions(self):
+        if Session.objects.exists():
+            return
+        today = timezone.localdate()
+        plan = (
+            (1, 'Court 4', 9, 12, 'open_play', 'Beginner Open Play', 'Beginner', 12, '300.00', ''),
+            (1, 'Court 2', 18, 21, 'open_play', 'Intermediate Rally Night', 'Intermediate', 12, '250.00', ''),
+            (2, 'Court 1', 20, 22, 'open_play', 'Advanced Challenge Court', 'Advanced', 8, '300.00', ''),
+            (2, 'Court 3', 14, 16, 'clinic', 'Beginner Clinic', 'Beginner', 8, '350.00', 'Coach Ana'),
+            (3, 'Court 1', 16, 17, 'private', 'Private lesson', 'All levels', 1, '900.00', 'Coach Marco'),
+        )
+        for offset, court_name, start, end, category, title, level, capacity, price, coach in plan:
+            court = Court.objects.get(name=court_name)
+            try:
+                create_session(
+                    date=today + timedelta(days=offset),
+                    court_id=court.id,
+                    start_hour=start,
+                    end_hour=end,
+                    category=category,
+                    title=title,
+                    skill_level=level,
+                    capacity=capacity,
+                    price=price,
+                    coach=coach,
+                )
+            except BookingRuleError as error:
+                self.stdout.write(f'Skipped session "{title}": {error}')

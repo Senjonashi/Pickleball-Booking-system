@@ -1,5 +1,12 @@
 from django.urls import path
 
+from .session_api import (
+    PublicSessionListView,
+    SessionRegisterView,
+    StaffRegistrationActionView,
+    StaffSessionDeleteView,
+    StaffSessionListCreateView,
+)
 from .views import (
     BookingRequestCreateView,
     BookingRequestLookupView,
@@ -33,6 +40,15 @@ urlpatterns = [
         'booking-requests/lookup/',
         BookingRequestLookupView.as_view(),
         name='booking-request-lookup',
+    ),
+    path('sessions/', PublicSessionListView.as_view(), name='session-list'),
+    path('sessions/<int:session_id>/register/', SessionRegisterView.as_view(), name='session-register'),
+    path('staff/sessions/', StaffSessionListCreateView.as_view(), name='staff-sessions'),
+    path('staff/sessions/<int:session_id>/', StaffSessionDeleteView.as_view(), name='staff-session-delete'),
+    path(
+        'staff/session-registrations/<int:registration_id>/<str:action>/',
+        StaffRegistrationActionView.as_view(),
+        name='staff-registration-action',
     ),
     path('staff/booking-requests/', StaffBookingListView.as_view(), name='staff-booking-list'),
     path('staff/bookings/', StaffBookingCreateView.as_view(), name='staff-booking-create'),

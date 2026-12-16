@@ -204,6 +204,70 @@ class CourtTimeReservation(models.Model):
     def __str__(self):
         return f'{self.court} · {self.date} · {self.hour}:00'
 
+class Session(models.Model):
+    class Category(models.TextChoices):
+        OPEN_PLAY = 'open_play', 'Open play'
+        CLINIC = 'clinic', 'Clinic'
+        PRIVATE = 'private', 'Private lesson'
+
+    class Status(models.TextChoices):
+        SCHEDULED = 'scheduled', 'Scheduled'
+        CANCELLED = 'cancelled', 'Cancelled'
+
+    venue = models.ForeignKey(Venue, on_delete=models.CASCADE, related_name='sessions')
+    court = models.ForeignKey(Court, on_delete=models.PROTECT, related_name='sessions')
+    date = models.DateField()
+    start_hour = models.PositiveSmallIntegerField()
+    end_hour = models.PositiveSmallIntegerField()
+    category = models.CharField(max_length=12, choices=Category.choices)
+    title = models.CharField(max_length=120)
+    skill_level = models.CharField(max_length=20, default='All levels')
+    capacity = models.PositiveSmallIntegerField()
+    price = models.DecimalField(max_digits=9, decimal_places=2)
+    coach = models.CharField(max_length=80, blank=True)
+    description = models.CharField(max_length=300, blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.SCHEDULED)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ('date', 'start_hour', 'id')
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(start_hour__gte=0) & Q(end_hour__lte=24) & Q(end_hour__gt=models.F('start_hour')),
+                name='session_hours_valid',
+            ),
+            models.CheckConstraint(condition=Q(capacity__gte=1), name='session_capacity_positive'),
+            models.CheckConstraint(condition=Q(price__gte=0), name='session_price_nonnegative'),
+        ]
+
+    def __str__(self):
+        return f'{self.title} · {self.date}'
+
+
+class SessionRegistration(models.Model):
+    class Status(models.TextChoices):
+        REQUESTED = 'requested', 'Pending confirmation'
+        CONFIRMED = 'confirmed', 'Confirmed'
+        CHECKED_IN = 'checked_in', 'Checked in'
+        WAITLISTED = 'waitlisted', 'Waitlisted'
+        RELEASED = 'released', 'Released'
+
+    session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name='registrations')
+    reference = models.CharField(max_length=24, unique=True)
+    player_name = models.CharField(max_length=120)
+    mobile = models.CharField(max_length=24)
+    status = models.CharField(max_length=12, choices=Status.choices)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ('created_at', 'id')
+        indexes = [models.Index(fields=('session', 'mobile'), name='registration_mobile_idx')]
+
+    def __str__(self):
+        return f'{self.reference} · {self.player_name}'
+
+
 class CourtBlock(models.Model):
     court = models.ForeignKey(Court, on_delete=models.CASCADE, related_name='blocks')
     date = models.DateField()

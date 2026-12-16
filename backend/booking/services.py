@@ -14,6 +14,8 @@ from .models import (
     CourtBlock,
     CourtTimeReservation,
     InventoryItem,
+    Session,
+    SessionRegistration,
     Venue,
 )
 
