@@ -131,5 +131,18 @@ class SessionApiTests(APITestCase):
         self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
         self.assertEqual(CourtTimeReservation.objects.count(), 0)
 
+    def test_registration_reference_lookup_needs_matching_mobile(self):
+        registration = self.register('Ana', '0917 000 0001')
+        url = reverse('session-lookup')
+        found = self.client.post(
+            url, {'reference': registration.data['reference'], 'mobile': '09170000001'}, format='json'
+        )
+        self.assertEqual(found.status_code, status.HTTP_200_OK)
+        self.assertEqual(found.data['session_title'], 'Beginner Open Play')
+        wrong = self.client.post(
+            url, {'reference': registration.data['reference'], 'mobile': '09170000009'}, format='json'
+        )
+        self.assertEqual(wrong.status_code, status.HTTP_404_NOT_FOUND)
+
     def test_staff_session_endpoints_require_staff(self):
         self.assertEqual(self.client.get(reverse('staff-sessions')).status_code, status.HTTP_403_FORBIDDEN)

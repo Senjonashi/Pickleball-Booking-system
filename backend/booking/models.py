@@ -11,6 +11,9 @@ class Venue(models.Model):
     contact_email = models.EmailField(blank=True)
     booking_link = models.URLField(blank=True)
     description = models.TextField(blank=True)
+    initials = models.CharField(max_length=4, blank=True)
+    show_open_play = models.BooleanField(default=True)
+    show_coaching = models.BooleanField(default=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
@@ -104,6 +107,7 @@ class BookingRequest(models.Model):
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
     source = models.CharField(max_length=12, choices=Source.choices, default=Source.ONLINE)
     quoted_total = models.DecimalField(max_digits=10, decimal_places=2)
+    checked_in_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -119,6 +123,26 @@ class BookingRequest(models.Model):
 
     def __str__(self):
         return f'{self.reference} · {self.player_name}'
+
+
+class BookingPayment(models.Model):
+    class Method(models.TextChoices):
+        CASH = 'cash', 'Cash'
+        GCASH = 'gcash', 'GCash'
+        BANK = 'bank_transfer', 'Bank transfer'
+        OTHER = 'other', 'Other'
+
+    booking = models.ForeignKey(BookingRequest, on_delete=models.CASCADE, related_name='payments')
+    method = models.CharField(max_length=16, choices=Method.choices)
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    note = models.CharField(max_length=120, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ('created_at', 'id')
+        constraints = [
+            models.CheckConstraint(condition=Q(amount__gt=0), name='payment_amount_positive'),
+        ]
 
 
 class BookingSlot(models.Model):
@@ -158,6 +182,7 @@ class BookingEquipment(models.Model):
     )
     quantity = models.PositiveSmallIntegerField(default=1)
     unit_rate = models.DecimalField(max_digits=9, decimal_places=2)
+    handoff = models.CharField(max_length=10, blank=True, default='')
 
     class Meta:
         constraints = [

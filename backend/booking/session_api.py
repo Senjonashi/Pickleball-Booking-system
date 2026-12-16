@@ -141,6 +141,35 @@ class SessionRegisterView(APIView):
         )
 
 
+class SessionLookupView(APIView):
+    permission_classes = (AllowAny,)
+
+    def post(self, request):
+        reference = str(request.data.get('reference', '')).strip().upper()
+        mobile = normalize_mobile(str(request.data.get('mobile', '')))
+        registration = (
+            SessionRegistration.objects.select_related('session', 'session__court')
+            .filter(reference=reference, mobile=mobile)
+            .first()
+        )
+        if registration is None:
+            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+        session = registration.session
+        data = registration_data(registration, waitlist_position(registration))
+        data.update(
+            {
+                'session_title': session.title,
+                'category': session.category,
+                'date': session.date.isoformat(),
+                'court_name': session.court.name,
+                'start_hour': session.start_hour,
+                'end_hour': session.end_hour,
+                'price': f'{session.price:.2f}',
+            }
+        )
+        return Response(data)
+
+
 class StaffSessionListCreateView(APIView):
     permission_classes = (IsAdminUser,)
 

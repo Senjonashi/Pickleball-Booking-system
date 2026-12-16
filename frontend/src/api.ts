@@ -5,6 +5,9 @@ export type ApiVenue = {
   contact_email: string
   booking_link: string
   description: string
+  initials: string
+  show_open_play: boolean
+  show_coaching: boolean
 }
 
 export type ApiCourt = {
@@ -45,9 +48,12 @@ export type ApiBooking = {
     item_name: string
     quantity: number
     unit_rate: string
+    handoff?: string
     slot: ApiBookingSlot | null
   }[]
   created_at: string
+  checked_in_at?: string | null
+  payments?: { id: number; method: string; amount: string; note: string;   created_at: string }[]
 }
 
 export type ApiBlock = { id: number; court_id: number; date: string; hour: number; reason: string }
@@ -68,7 +74,16 @@ export type ApiRegistration = {
   mobile: string
   status: 'requested' | 'confirmed' | 'checked_in' | 'waitlisted' | 'released'
   waitlist_position: number | null
-  session_id: number
+}
+
+export type ApiSessionLookup = ApiRegistration & {
+  session_title: string
+  category: string
+  date: string
+  court_name: string
+  start_hour: number
+  end_hour: number
+  price: string
 }
 
 export type ApiSession = {
@@ -145,6 +160,8 @@ export const api = {
   createBooking: (payload: ApiBookingPayload) => post<ApiBooking>('/booking-requests/', payload),
   lookupBooking: (reference: string, mobile: string) =>
     post<ApiBooking>('/booking-requests/lookup/', { reference, mobile }),
+  lookupSession: (reference: string, mobile: string) =>
+    post<ApiSessionLookup>('/sessions/lookup/', { reference, mobile }),
   sessions: (kind: 'open_play' | 'coaching') => request<ApiSession[]>(`/sessions/?kind=${kind}`),
   registerSession: (sessionId: number, payload: { player_name: string; mobile: string }) =>
     post<ApiRegistration>(`/sessions/${sessionId}/register/`, payload),
@@ -155,6 +172,15 @@ export const api = {
     registrationId: number,
     action: 'confirm' | 'check_in' | 'undo_check_in' | 'release' | 'promote',
   ) => post<ApiSession>(`/staff/session-registrations/${registrationId}/${action}/`),
+  staffUpdateVenue: (payload: Partial<Omit<ApiVenue, 'contact_phone' | 'contact_email'>>) =>
+    request<ApiVenue>('/staff/venue/', { method: 'PATCH', body: JSON.stringify(payload) }),
+  staffUpdateCourt: (
+    courtId: number,
+    payload: Partial<Pick<ApiCourt, 'operating_mode' | 'opens_at_hour' | 'closes_at_hour' | 'weekday_rate' | 'weekend_rate'>>,
+  ) => request<ApiCourt>(`/staff/courts/${courtId}/`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  staffEquipment: () => request<ApiInventoryItem[]>('/staff/equipment/'),
+  staffUpdateEquipment: (key: string, payload: { rate?: string; stock?: number; is_available?: boolean }) =>
+    request<ApiInventoryItem>(`/staff/equipment/${key}/`, { method: 'PATCH', body: JSON.stringify(payload) }),
   staffSession: () => request<{ username: string }>('/auth/session/'),
   staffLogin: async (username: string, password: string) => {
     await request('/auth/csrf/')
@@ -164,6 +190,16 @@ export const api = {
   staffBookings: () => request<ApiBooking[]>('/staff/booking-requests/'),
   staffAction: (reference: string, action: 'confirm' | 'decline' | 'cancel') =>
     post<ApiBooking>(`/staff/booking-requests/${reference}/${action}/`),
+  staffEquipmentChange: (
+    reference: string,
+    payload: { item: string; action: 'add' | 'remove'; court_id?: number; hour?: number },
+  ) => post<ApiBooking>(`/staff/booking-requests/${reference}/equipment/`, payload),
+  staffEquipmentHandoff: (reference: string, item: string, handoff: 'issued' | 'returned') =>
+    post<ApiBooking>(`/staff/booking-requests/${reference}/equipment/`, { item, handoff }),
+  staffCheckIn: (reference: string, checkedIn: boolean) =>
+    post<ApiBooking>(`/staff/booking-requests/${reference}/check-in/`, { checked_in: checkedIn }),
+  staffRecordPayment: (reference: string, payload: { method: string; amount: string; note: string }) =>
+    post<ApiBooking>(`/staff/booking-requests/${reference}/payments/`, payload),
   staffReschedule: (reference: string, payload: { date: string; slots: { court_id: number; hour: number }[] }) =>
     post<ApiBooking>(`/staff/booking-requests/${reference}/reschedule/`, payload),
   staffCreateBooking: (payload: {

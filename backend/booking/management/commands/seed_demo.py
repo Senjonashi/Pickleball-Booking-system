@@ -14,7 +14,7 @@ class Command(BaseCommand):
     help = 'Create or update the Mactan Pickleball Club demo venue and inventory.'
 
     def handle(self, *args, **options):
-        venue, _ = Venue.objects.update_or_create(
+        venue, _ = Venue.objects.get_or_create(
             name='Mactan Pickleball Club',
             defaults={
                 'location': 'Lapu-Lapu City, Cebu',
@@ -22,8 +22,9 @@ class Command(BaseCommand):
                 'currency': 'PHP',
                 'contact_phone': '',
                 'contact_email': '',
-                'booking_link': '',
-                'description': 'Demo pickleball venue.',
+                'booking_link': 'https://m.me/mactanpickleballclub',
+                'initials': 'MPC',
+                'description': 'Submit your details and the venue will confirm your schedule.',
             },
         )
         court_defaults = (
@@ -33,7 +34,7 @@ class Command(BaseCommand):
             ('Court 4', '400.00', '400.00', 'Practice court'),
         )
         for name, weekday_rate, weekend_rate, detail in court_defaults:
-            Court.objects.update_or_create(
+            Court.objects.get_or_create(
                 venue=venue,
                 name=name,
                 defaults={
@@ -61,7 +62,7 @@ class Command(BaseCommand):
             ('beginner_bundle', 'Beginner bundle', InventoryItem.Unit.BOOKING, '470.00', 8),
         )
         for key, name, unit, rate, stock in inventory_defaults:
-            InventoryItem.objects.update_or_create(
+            InventoryItem.objects.get_or_create(
                 key=key,
                 defaults={
                     'name': name,

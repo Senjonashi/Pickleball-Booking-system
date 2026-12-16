@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.urls import reverse
@@ -271,6 +272,76 @@ class BookingRequestApiTests(APITestCase):
         self.assertEqual(cancelled.status_code, status.HTTP_200_OK)
         self.assertEqual(cancelled.data['status'], BookingRequest.Status.CANCELLED)
         self.assertEqual(CourtTimeReservation.objects.count(), 0)
+
+    def test_staff_records_payments_up_to_the_balance_due(self):
+        created = self.client.post(self.create_url, self.payload(), format='json')
+        reference = created.data['reference']
+        total = Decimal(created.data['quoted_total'])
+        pay_url = reverse('staff-booking-payment', kwargs={'reference': reference})
+        staff_user = get_user_model().objects.create_user(
+            username='staff', password='test-password', is_staff=True
+        )
+        self.client.force_authenticate(user=staff_user)
+
+        pending = self.client.post(pay_url, {'method': 'cash', 'amount': '10'}, format='json')
+        self.assertEqual(pending.status_code, status.HTTP_409_CONFLICT)
+
+        self.client.post(
+            reverse('staff-booking-action', kwargs={'reference': reference, 'action': 'confirm'}),
+            {},
+            format='json',
+        )
+        part = self.client.post(pay_url, {'method': 'gcash', 'amount': '100.00'}, format='json')
+        self.assertEqual(part.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(part.data['payments']), 1)
+
+        over = self.client.post(
+            pay_url, {'method': 'cash', 'amount': str(total)}, format='json'
+        )
+        self.assertEqual(over.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(over.data['code'], 'exceeds_balance')
+
+        rest = self.client.post(
+            pay_url, {'method': 'cash', 'amount': str(total - Decimal('100'))}, format='json'
+        )
+        self.assertEqual(rest.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(rest.data['payments']), 2)
+
+        check_url = reverse('staff-booking-check-in', kwargs={'reference': reference})
+        checked = self.client.post(check_url, {'checked_in': True}, format='json')
+        self.assertIsNotNone(checked.data['checked_in_at'])
+        undone = self.client.post(check_url, {'checked_in': False}, format='json')
+        self.assertIsNone(undone.data['checked_in_at'])
+
+    def test_staff_edits_equipment_and_handoff_on_a_booking(self):
+        created = self.client.post(self.create_url, self.payload(), format='json')
+        reference = created.data['reference']
+        url = reverse('staff-booking-equipment', kwargs={'reference': reference})
+        denied = self.client.post(url, {'item': 'paddles', 'action': 'add'}, format='json')
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+        staff_user = get_user_model().objects.create_user(
+            username='staff', password='test-password', is_staff=True
+        )
+        self.client.force_authenticate(user=staff_user)
+        added = self.client.post(url, {'item': 'paddles', 'action': 'add'}, format='json')
+        self.assertEqual(added.status_code, status.HTTP_200_OK)
+        self.assertEqual(added.data['quoted_total'], '480.00')
+        again = self.client.post(url, {'item': 'paddles', 'action': 'add'}, format='json')
+        self.assertEqual(again.status_code, status.HTTP_409_CONFLICT)
+
+        kit = {'item': 'training_kit', 'court_id': self.court_one.id, 'hour': 10}
+        with_kit = self.client.post(url, {**kit, 'action': 'add'}, format='json')
+        self.assertEqual(with_kit.data['quoted_total'], '630.00')
+        wrong_hour = self.client.post(url, {**kit, 'hour': 15, 'action': 'add'}, format='json')
+        self.assertEqual(wrong_hour.status_code, status.HTTP_409_CONFLICT)
+
+        issued = self.client.post(url, {'item': 'paddles', 'handoff': 'issued'}, format='json')
+        paddle = next(row for row in issued.data['equipment'] if row['item'] == 'paddles')
+        self.assertEqual(paddle['handoff'], 'issued')
+
+        removed = self.client.post(url, {**kit, 'action': 'remove'}, format='json')
+        self.assertEqual(removed.data['quoted_total'], '480.00')
 
     def test_staff_reschedule_moves_reservation_and_rejects_taken_times(self):
         staff_user = get_user_model().objects.create_user(

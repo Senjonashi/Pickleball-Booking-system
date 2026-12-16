@@ -1,4 +1,7 @@
-from django.db.models import Prefetch
+from decimal import Decimal, InvalidOperation
+
+from django.db import transaction
+from django.db.models import Prefetch, Sum
 from django.http import Http404
 from django.contrib.auth import authenticate, login, logout
 from django.utils.decorators import method_decorator
@@ -12,6 +15,7 @@ from rest_framework.views import APIView
 
 from .models import (
     BookingEquipment,
+    BookingPayment,
     BookingRequest,
     BookingSlot,
     Court,
@@ -40,11 +44,14 @@ from .services import (
     create_court_blocks,
     delete_court_block,
     reschedule_booking,
+    staff_change_equipment,
+    staff_set_equipment_handoff,
 )
 
 
 def booking_queryset():
     return BookingRequest.objects.select_related('venue').prefetch_related(
+        'payments',
         Prefetch('slots', queryset=BookingSlot.objects.select_related('court')),
         Prefetch(
             'equipment',
@@ -277,6 +284,82 @@ class StaffBookingActionView(APIView):
             return booking_rule_error_response(error)
         booking = booking_queryset().get(id=booking.id)
         return Response(BookingRequestReadSerializer(booking).data)
+
+
+class StaffBookingPaymentView(APIView):
+    permission_classes = (IsAdminUser,)
+
+    def post(self, request, reference: str):
+        try:
+            amount = Decimal(str(request.data.get('amount', '')))
+        except InvalidOperation:
+            amount = Decimal('0')
+        method = request.data.get('method')
+        note = str(request.data.get('note', ''))[:120]
+        if amount <= 0 or amount != amount.quantize(Decimal('0.01')):
+            return Response({'detail': 'Enter a valid payment amount.'}, status=status.HTTP_400_BAD_REQUEST)
+        if method not in BookingPayment.Method.values:
+            return Response({'detail': 'Choose a payment method.'}, status=status.HTTP_400_BAD_REQUEST)
+        with transaction.atomic():
+            booking = BookingRequest.objects.select_for_update().filter(reference=reference).first()
+            if booking is None:
+                return Response({'detail': 'Booking not found.'}, status=status.HTTP_404_NOT_FOUND)
+            if booking.status != BookingRequest.Status.CONFIRMED:
+                return Response(
+                    {'code': 'not_confirmed', 'detail': 'Payments can only be recorded for confirmed bookings.'},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            paid = booking.payments.aggregate(total=Sum('amount'))['total'] or Decimal('0')
+            if paid + amount > booking.quoted_total:
+                return Response(
+                    {'code': 'exceeds_balance', 'detail': 'Amount cannot exceed the balance due.'},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            BookingPayment.objects.create(booking=booking, method=method, amount=amount, note=note)
+        return Response(BookingRequestReadSerializer(booking_queryset().get(id=booking.id)).data)
+
+
+class StaffBookingCheckInView(APIView):
+    permission_classes = (IsAdminUser,)
+
+    def post(self, request, reference: str):
+        checked_in = bool(request.data.get('checked_in', True))
+        with transaction.atomic():
+            booking = BookingRequest.objects.select_for_update().filter(reference=reference).first()
+            if booking is None:
+                return Response({'detail': 'Booking not found.'}, status=status.HTTP_404_NOT_FOUND)
+            if booking.status != BookingRequest.Status.CONFIRMED:
+                return Response(
+                    {'code': 'not_confirmed', 'detail': 'Only confirmed bookings can be checked in.'},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            booking.checked_in_at = timezone.now() if checked_in else None
+            booking.save(update_fields=('checked_in_at', 'updated_at'))
+        return Response(BookingRequestReadSerializer(booking_queryset().get(id=booking.id)).data)
+
+
+class StaffBookingEquipmentView(APIView):
+    permission_classes = (IsAdminUser,)
+
+    def post(self, request, reference: str):
+        try:
+            if 'handoff' in request.data:
+                booking = staff_set_equipment_handoff(
+                    reference, str(request.data.get('item', '')), str(request.data['handoff'])
+                )
+            else:
+                booking = staff_change_equipment(
+                    reference,
+                    str(request.data.get('item', '')),
+                    str(request.data.get('action', '')),
+                    request.data.get('court_id'),
+                    request.data.get('hour'),
+                )
+        except BookingRuleError as error:
+            if error.code == 'not_found':
+                return Response({'detail': error.message}, status=status.HTTP_404_NOT_FOUND)
+            return booking_rule_error_response(error)
+        return Response(BookingRequestReadSerializer(booking_queryset().get(id=booking.id)).data)
 
 
 class StaffBookingRescheduleView(APIView):

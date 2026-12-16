@@ -2,6 +2,7 @@ from rest_framework import serializers
 
 from .models import (
     BookingEquipment,
+    BookingPayment,
     BookingRequest,
     BookingSlot,
     Court,
@@ -99,12 +100,19 @@ class BookingEquipmentReadSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = BookingEquipment
-        fields = ('item', 'item_name', 'quantity', 'unit_rate', 'slot')
+        fields = ('item', 'item_name', 'quantity', 'unit_rate', 'slot', 'handoff')
+
+
+class BookingPaymentReadSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = BookingPayment
+        fields = ('id', 'method', 'amount', 'note', 'created_at')
 
 
 class BookingRequestReadSerializer(serializers.ModelSerializer):
     slots = BookingSlotReadSerializer(many=True, read_only=True)
     equipment = BookingEquipmentReadSerializer(many=True, read_only=True)
+    payments = BookingPaymentReadSerializer(many=True, read_only=True)
 
     class Meta:
         model = BookingRequest
@@ -116,8 +124,10 @@ class BookingRequestReadSerializer(serializers.ModelSerializer):
             'status',
             'source',
             'quoted_total',
+            'checked_in_at',
             'slots',
             'equipment',
+            'payments',
             'created_at',
         )
 
@@ -134,6 +144,9 @@ class VenueReadSerializer(serializers.ModelSerializer):
             'contact_email',
             'booking_link',
             'description',
+            'initials',
+            'show_open_play',
+            'show_coaching',
         )
 
 

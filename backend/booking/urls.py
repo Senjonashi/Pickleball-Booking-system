@@ -2,10 +2,17 @@ from django.urls import path
 
 from .session_api import (
     PublicSessionListView,
+    SessionLookupView,
     SessionRegisterView,
     StaffRegistrationActionView,
     StaffSessionDeleteView,
     StaffSessionListCreateView,
+)
+from .settings_api import (
+    StaffCourtView,
+    StaffInventoryListView,
+    StaffInventoryView,
+    StaffVenueView,
 )
 from .views import (
     BookingRequestCreateView,
@@ -16,8 +23,11 @@ from .views import (
     StaffBlockDeleteView,
     StaffBlockListCreateView,
     StaffBookingActionView,
+    StaffBookingCheckInView,
+    StaffBookingEquipmentView,
     StaffBookingCreateView,
     StaffBookingListView,
+    StaffBookingPaymentView,
     StaffBookingRescheduleView,
     StaffCsrfView,
     StaffLoginView,
@@ -42,7 +52,12 @@ urlpatterns = [
         name='booking-request-lookup',
     ),
     path('sessions/', PublicSessionListView.as_view(), name='session-list'),
+    path('sessions/lookup/', SessionLookupView.as_view(), name='session-lookup'),
     path('sessions/<int:session_id>/register/', SessionRegisterView.as_view(), name='session-register'),
+    path('staff/venue/', StaffVenueView.as_view(), name='staff-venue'),
+    path('staff/courts/<int:court_id>/', StaffCourtView.as_view(), name='staff-court'),
+    path('staff/equipment/', StaffInventoryListView.as_view(), name='staff-equipment'),
+    path('staff/equipment/<slug:key>/', StaffInventoryView.as_view(), name='staff-equipment-item'),
     path('staff/sessions/', StaffSessionListCreateView.as_view(), name='staff-sessions'),
     path('staff/sessions/<int:session_id>/', StaffSessionDeleteView.as_view(), name='staff-session-delete'),
     path(
@@ -58,6 +73,21 @@ urlpatterns = [
         'staff/booking-requests/<str:reference>/reschedule/',
         StaffBookingRescheduleView.as_view(),
         name='staff-booking-reschedule',
+    ),
+    path(
+        'staff/booking-requests/<str:reference>/equipment/',
+        StaffBookingEquipmentView.as_view(),
+        name='staff-booking-equipment',
+    ),
+    path(
+        'staff/booking-requests/<str:reference>/check-in/',
+        StaffBookingCheckInView.as_view(),
+        name='staff-booking-check-in',
+    ),
+    path(
+        'staff/booking-requests/<str:reference>/payments/',
+        StaffBookingPaymentView.as_view(),
+        name='staff-booking-payment',
     ),
     path(
         'staff/booking-requests/<str:reference>/<str:action>/',

@@ -344,6 +344,80 @@ def change_booking_status(reference: str, action: str) -> BookingRequest:
         return booking
 
 
+def staff_change_equipment(
+    reference: str, item_key: str, action: str, court_id: int | None = None, hour: int | None = None
+) -> BookingRequest:
+    if action not in ('add', 'remove'):
+        raise BookingRuleError('invalid_action', 'That equipment action is not supported.', {})
+    active = (BookingRequest.Status.PENDING, BookingRequest.Status.CONFIRMED)
+    with transaction.atomic():
+        booking = BookingRequest.objects.select_for_update().filter(reference=reference).first()
+        if booking is None:
+            raise BookingRuleError('not_found', 'Booking request not found.', {})
+        if booking.status not in active:
+            raise BookingRuleError(
+                'invalid_status', 'Equipment can only change on pending or confirmed bookings.', {}
+            )
+        item = InventoryItem.objects.select_for_update().filter(key=item_key).first()
+        if item is None:
+            raise BookingRuleError('not_found', 'Equipment item not found.', {})
+
+        slot = None
+        if item.unit == InventoryItem.Unit.HOUR:
+            slot = booking.slots.filter(court_id=court_id, hour=hour).first()
+            if slot is None:
+                raise BookingRuleError(
+                    'invalid_equipment_slots',
+                    f'Choose one of the booked court times for {item.name}.',
+                    {'item': item.key},
+                )
+        existing = BookingEquipment.objects.filter(booking=booking, item=item, slot=slot).first()
+
+        if action == 'remove':
+            if existing is None:
+                raise BookingRuleError('not_found', f'{item.name} is not on this booking.', {})
+            booking.quoted_total -= existing.unit_rate * existing.quantity
+            existing.delete()
+        else:
+            if existing is not None:
+                raise BookingRuleError('already_added', f'{item.name} is already on this booking.', {})
+            if not item.is_available:
+                raise BookingRuleError(
+                    'equipment_unavailable', f'{item.name} is not currently available.', {'item': item.key}
+                )
+            reserved = BookingEquipment.objects.filter(
+                item=item,
+                booking__status__in=active,
+                booking__date=booking.date,
+                **({'slot__hour': slot.hour} if slot else {'slot__isnull': True}),
+            ).aggregate(total=Sum('quantity'))['total'] or 0
+            if reserved + 1 > item.stock:
+                raise BookingRuleError(
+                    'equipment_unavailable',
+                    f'There is not enough {item.name} in stock.',
+                    {'item': item.key, 'available': max(item.stock - reserved, 0)},
+                )
+            BookingEquipment.objects.create(booking=booking, item=item, slot=slot, unit_rate=item.rate)
+            booking.quoted_total += item.rate
+        booking.save(update_fields=('quoted_total', 'updated_at'))
+        return booking
+
+
+def staff_set_equipment_handoff(reference: str, item_key: str, handoff: str) -> BookingRequest:
+    if handoff not in ('issued', 'returned'):
+        raise BookingRuleError('invalid_action', 'Choose issued or returned.', {})
+    with transaction.atomic():
+        booking = BookingRequest.objects.select_for_update().filter(reference=reference).first()
+        if booking is None:
+            raise BookingRuleError('not_found', 'Booking request not found.', {})
+        updated = BookingEquipment.objects.filter(booking=booking, item__key=item_key).update(
+            handoff=handoff
+        )
+        if updated == 0:
+            raise BookingRuleError('not_found', 'That equipment is not on this booking.', {})
+        return booking
+
+
 def reschedule_booking(reference: str, booking_date, slots: list[dict]) -> BookingRequest:
     new_keys = [(slot['court_id'], slot['hour']) for slot in slots]
     with transaction.atomic():
@@ -450,7 +524,7 @@ def reschedule_booking(reference: str, booking_date, slots: list[dict]) -> Booki
                     {'item': row.item.key, 'hour': target.hour},
                 )
             BookingEquipment.objects.create(
-                booking=booking, item=row.item, slot=target, unit_rate=row.unit_rate
+                booking=booking, item=row.item, slot=target, unit_rate=row.unit_rate, handoff=row.handoff
             )
             equipment_total += row.unit_rate
 

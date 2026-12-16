@@ -8,6 +8,7 @@ import {
   type ApiCourt,
   type ApiInventoryItem,
   type ApiSession,
+  type ApiSessionLookup,
   type ApiVenue,
 } from './api'
 
@@ -61,6 +62,8 @@ type DemoRequest = {
   total: number
   status: 'Pending' | 'Confirmed' | 'Declined' | 'Cancelled'
   source?: 'Walk-in' | 'Phone' | 'Facebook' | 'Other'
+  payments?: { method: string; amount: number }[]
+  checkedIn?: boolean
 }
 
 type EquipmentOption = {
@@ -182,6 +185,7 @@ type StaffRequestDraftOverrides = Record<
 >
 
 type StaffReportRecord = {
+  payments?: DemoRequest['payments']
   reference: string
   playerName: string
   status: DemoRequest['status']
@@ -216,9 +220,6 @@ const hours = {
 const staffDemoEvents: StaffCalendarEvent[] = []
 const unavailable: Record<number, Record<number, SlotStatus>> = {}
 const staffRequestDrawerSessionKey = 'mactan-demo-staff-request-drawer'
-const venueProfileStorageKey = 'mactan-demo-venue-profile'
-const courtSettingsStorageKey = 'mactan-demo-court-settings'
-const inventorySettingsStorageKey = 'mactan-demo-inventory-settings'
 const paddleRate = 80
 const paddleStock = 8
 const ballPackRate = 150
@@ -351,6 +352,29 @@ const sourceValues: Record<NonNullable<DemoRequest['source']>, string> = {
   Other: 'other',
 }
 
+const equipmentIdByServerKey: Record<string, InventoryId> = {
+  paddles: 'paddles',
+  ball_packs: 'ballPacks',
+  training_kit: 'trainingKits',
+  ball_machine: 'ballMachines',
+}
+
+const serverKeyByEquipmentId: Record<InventoryId, string> = {
+  paddles: 'paddles',
+  ballPacks: 'ball_packs',
+  trainingKits: 'training_kit',
+  ballMachines: 'ball_machine',
+}
+
+function handoffFromApi(booking: ApiBooking): SavedEquipmentHandoff {
+  const handoff: SavedEquipmentHandoff = {}
+  for (const row of booking.equipment) {
+    const id = equipmentIdByServerKey[row.item]
+    if (id && row.handoff) handoff[id] = row.handoff === 'returned' ? 'Returned' : 'Issued'
+  }
+  return handoff
+}
+
 function bookingFromApi(booking: ApiBooking): DemoRequest {
   const toSlot = (slot: { court_id: number; hour: number; rate: string }): BookingSlot => ({
     courtId: slot.court_id,
@@ -380,7 +404,27 @@ function bookingFromApi(booking: ApiBooking): DemoRequest {
     total: Number(booking.quoted_total),
     status: statusLabels[booking.status],
     source: sourceLabels[booking.source],
+    checkedIn: Boolean(booking.checked_in_at),
+    equipmentHandoff: handoffFromApi(booking),
+    payments: (booking.payments ?? []).map((payment) => ({
+      method: paymentMethodLabels[payment.method] ?? payment.method,
+      amount: Number(payment.amount),
+    })),
   }
+}
+
+const paymentMethodKeys: Record<string, string> = {
+  Cash: 'cash',
+  GCash: 'gcash',
+  'Bank transfer': 'bank_transfer',
+  Other: 'other',
+}
+
+const paymentMethodLabels: Record<string, string> = {
+  cash: 'Cash',
+  gcash: 'GCash',
+  bank_transfer: 'Bank transfer',
+  other: 'Other',
 }
 
 function courtsFromApi(apiCourts: ApiCourt[]): Court[] {
@@ -401,16 +445,12 @@ function venueFromApi(venue: ApiVenue, current: VenueProfile): VenueProfile {
   return {
     ...current,
     name: venue.name,
-    initials: venue.name
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((word) => word[0])
-      .join('')
-      .slice(0, 4)
-      .toUpperCase(),
+    initials: venue.initials || current.initials,
     location: venue.location,
     bookingLink: venue.booking_link || current.bookingLink,
     description: venue.description || current.description,
+    showOpenPlay: venue.show_open_play,
+    showCoaching: venue.show_coaching,
   }
 }
 
@@ -425,7 +465,7 @@ function inventoryFromApi(items: ApiInventoryItem[], current: InventorySettings)
   for (const id of Object.keys(keys) as InventoryId[]) {
     const item = items.find((candidate) => candidate.key === keys[id])
     next[id] = item
-      ? { rate: Number(item.rate), stock: item.stock, available: true }
+      ? { rate: Number(item.rate), stock: item.stock, available: item.is_available }
       : { ...current[id], available: false }
   }
   return next
@@ -493,44 +533,15 @@ function staffSessionFromApi(session: ApiSession): StaffSession {
 }
 
 function getVenueProfile(): VenueProfile {
-  const saved = localStorage.getItem(venueProfileStorageKey)
-  return saved
-    ? { ...defaultVenueProfile, ...(JSON.parse(saved) as Partial<VenueProfile>) }
-    : defaultVenueProfile
-}
-
-function saveVenueProfile(profile: VenueProfile) {
-  localStorage.setItem(venueProfileStorageKey, JSON.stringify(profile))
+  return defaultVenueProfile
 }
 
 function getCourtSettings(): Court[] {
-  const saved = localStorage.getItem(courtSettingsStorageKey)
-  if (!saved) return courts
-  const savedCourts = JSON.parse(saved) as Partial<Court>[]
-  return courts.map((court) => ({
-    ...court,
-    ...savedCourts.find((savedCourt) => savedCourt.id === court.id),
-  }))
-}
-
-function saveCourtSettings(settings: Court[]) {
-  localStorage.setItem(courtSettingsStorageKey, JSON.stringify(settings))
+  return courts
 }
 
 function getInventorySettings(): InventorySettings {
-  const saved = localStorage.getItem(inventorySettingsStorageKey)
-  if (!saved) return defaultInventorySettings
-  const savedSettings = JSON.parse(saved) as Partial<InventorySettings>
-  return {
-    paddles: { ...defaultInventorySettings.paddles, ...savedSettings.paddles },
-    ballPacks: { ...defaultInventorySettings.ballPacks, ...savedSettings.ballPacks },
-    trainingKits: { ...defaultInventorySettings.trainingKits, ...savedSettings.trainingKits },
-    ballMachines: { ...defaultInventorySettings.ballMachines, ...savedSettings.ballMachines },
-  }
-}
-
-function saveInventorySettings(settings: InventorySettings) {
-  localStorage.setItem(inventorySettingsStorageKey, JSON.stringify(settings))
+  return defaultInventorySettings
 }
 
 function createInventoryDrafts(settings: InventorySettings): InventoryDrafts {
@@ -565,11 +576,8 @@ function App() {
   const [staffRequestDrawer, setStaffRequestDrawer] = useState<StaffRequestSelection | null>(
     () => getStoredStaffRequestDrawer(),
   )
-  const [staffPayments, setStaffPayments] = useState<Record<string, number>>({})
-  const [staffCheckedIn, setStaffCheckedIn] = useState<Record<string, boolean>>({})
   const [paymentMethod, setPaymentMethod] = useState('Cash')
   const [paymentAmount, setPaymentAmount] = useState('')
-  const [staffPaymentLog, setStaffPaymentLog] = useState<Record<string, { method: string; amount: number }[]>>({})
   const [paymentNote, setPaymentNote] = useState('')
   const [drawerNotice, setDrawerNotice] = useState('')
   const [rescheduleOpen, setRescheduleOpen] = useState(false)
@@ -659,6 +667,7 @@ function App() {
   const [lookupReference, setLookupReference] = useState('')
   const [lookupMobile, setLookupMobile] = useState('')
   const [lookupResult, setLookupResult] = useState<DemoRequest | null | undefined>(undefined)
+  const [sessionLookupResult, setSessionLookupResult] = useState<ApiSessionLookup | null>(null)
   const [skill, setSkill] = useState<SkillLevel>('All levels')
   const [sessionDate, setSessionDate] = useState(() => localDateString(new Date(Date.now() + 86400000)))
   const [sessionOpenId, setSessionOpenId] = useState<string | null>(null)
@@ -816,6 +825,8 @@ function App() {
   const selectedStaffRequest = baseSelectedStaffRequest && selectedRequestDraft
     ? { ...baseSelectedStaffRequest, ...selectedRequestDraft }
     : baseSelectedStaffRequest
+  const selectedPayments = selectedStaffRequest?.payments ?? []
+  const selectedPaid = selectedPayments.reduce((sum, payment) => sum + payment.amount, 0)
   const selectedStaffRequestCourtTotal =
     selectedStaffRequest?.slots.reduce((sum, slot) => sum + slot.rate, 0) ?? 0
   const selectedStaffRequestEquipment = selectedStaffRequest
@@ -880,6 +891,10 @@ function App() {
   )
   const staffReportConfirmedValue = staffReportConfirmedBookings.reduce(
     (sum, booking) => sum + booking.total,
+    0,
+  )
+  const staffReportPaymentsReceived = staffReportBookings.reduce(
+    (sum, booking) => sum + (booking.payments ?? []).reduce((paid, payment) => paid + payment.amount, 0),
     0,
   )
   const staffReportRentalSales = staffReportConfirmedBookings.reduce((sum, booking) => {
@@ -1136,6 +1151,24 @@ function App() {
   }, [page, sessionsReload])
 
   useEffect(() => {
+    setInventoryDrafts(createInventoryDrafts(inventorySettings))
+  }, [inventorySettings])
+
+  useEffect(() => {
+    if (!staffUser) return
+    let cancelled = false
+    api
+      .staffEquipment()
+      .then((items) => {
+        if (!cancelled) setInventorySettings((current) => inventoryFromApi(items, current))
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [staffUser])
+
+  useEffect(() => {
     if (!staffUser) return
     let cancelled = false
     api
@@ -1261,11 +1294,20 @@ function App() {
   async function checkRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setLookupError('')
+    setSessionLookupResult(null)
     try {
       const booking = await api.lookupBooking(lookupReference.trim(), lookupMobile.trim())
       setLookupResult(bookingFromApi(booking))
     } catch (error) {
       if (error instanceof ApiError && (error.status === 404 || error.status === 400)) {
+        try {
+          const registration = await api.lookupSession(lookupReference.trim(), lookupMobile.trim())
+          setSessionLookupResult(registration)
+          setLookupResult(undefined)
+          return
+        } catch {
+          // fall through to the not-found message
+        }
         setLookupResult(null)
       } else {
         setLookupResult(undefined)
@@ -1304,20 +1346,38 @@ function App() {
     setPaymentNote('')
   }
 
-  function recordStaffPayment(reference: string) {
+  async function toggleBookingCheckIn(request: DemoRequest) {
+    try {
+      await api.staffCheckIn(request.reference, !request.checkedIn)
+      await loadStaffData()
+      setDrawerNotice('')
+    } catch (error) {
+      setDrawerNotice(errorMessage(error))
+    }
+  }
+
+  async function recordStaffPayment(reference: string) {
     const amount = Number(paymentAmount)
     if (!Number.isFinite(amount) || amount <= 0) {
       setDrawerNotice('Enter a payment amount greater than zero.')
       return
     }
-    setStaffPayments((current) => ({ ...current, [reference]: (current[reference] ?? 0) + amount }))
-    setStaffPaymentLog((current) => ({
-      ...current,
-      [reference]: [...(current[reference] ?? []), { method: paymentMethod, amount }],
-    }))
-    setPaymentAmount('')
-    setPaymentNote('')
-    setDrawerNotice('')
+    const balance = Math.max((selectedStaffRequest?.total ?? 0) - selectedPaid, 0)
+    const change = paymentMethod === 'Cash' && amount > balance && balance > 0 ? amount - balance : 0
+    const recorded = change > 0 ? balance : amount
+    try {
+      await api.staffRecordPayment(reference, {
+        method: paymentMethodKeys[paymentMethod] ?? 'other',
+        amount: recorded.toFixed(2),
+        note: paymentNote.trim(),
+      })
+      await loadStaffData()
+      setPaymentAmount('')
+      setPaymentNote('')
+      setDrawerNotice(change > 0 ? `Recorded ₱${recorded.toLocaleString()}. Give ₱${change.toLocaleString()} change.` : '')
+    } catch (error) {
+      setDrawerNotice(errorMessage(error))
+    }
   }
 
   async function updateRequestStatus(reference: string, status: DemoRequest['status']) {
@@ -1448,18 +1508,48 @@ function App() {
       return
     }
 
-    setStaffRequestDraftOverrides((current) => ({
-        ...current,
-        [staffRequestDrawer.reference]: {
-          paddles: updatedRequest.paddles,
-          extras: updatedRequest.extras,
-          equipmentHandoff: updatedRequest.equipmentHandoff,
-          total: updatedRequest.total,
-        },
-      }))
+    void changeSavedEquipment(staffRequestDrawer.reference, equipmentId, change, targetSlot)
   }
 
-  function markStaffRequestEquipment(equipmentId: InventoryId) {
+  async function changeSavedEquipment(
+    reference: string,
+    equipmentId: InventoryId,
+    change: 1 | -1,
+    targetSlot?: BookingSlot,
+  ) {
+    const slot =
+      targetSlot ??
+      (equipmentId === 'trainingKits' || equipmentId === 'ballMachines'
+        ? (change > 0
+            ? selectedStaffRequest?.slots.find(
+                (bookingSlot) =>
+                  !(
+                    selectedStaffRequest.extras?.[
+                      equipmentId === 'trainingKits' ? 'trainingKitSlots' : 'ballMachineSlots'
+                    ] ?? []
+                  ).some((assigned) => sameBookingSlot(assigned, bookingSlot)),
+              )
+            : (
+                selectedStaffRequest?.extras?.[
+                  equipmentId === 'trainingKits' ? 'trainingKitSlots' : 'ballMachineSlots'
+                ] ?? []
+              ).at(-1))
+        : undefined)
+    try {
+      await api.staffEquipmentChange(reference, {
+        item: serverKeyByEquipmentId[equipmentId],
+        action: change > 0 ? 'add' : 'remove',
+        court_id: slot?.courtId,
+        hour: slot?.hour,
+      })
+      await loadStaffData()
+      setDrawerNotice('')
+    } catch (error) {
+      setDrawerNotice(errorMessage(error))
+    }
+  }
+
+  async function markStaffRequestEquipment(equipmentId: InventoryId) {
     if (!selectedStaffRequest || !staffRequestDrawer) return
     const status =
       selectedStaffRequest.equipmentHandoff?.[equipmentId] === 'Issued'
@@ -1478,15 +1568,17 @@ function App() {
       return
     }
 
-    setStaffRequestDraftOverrides((current) => ({
-      ...current,
-      [staffRequestDrawer.reference]: {
-        paddles: updatedRequest.paddles,
-        extras: updatedRequest.extras,
-        equipmentHandoff: updatedRequest.equipmentHandoff,
-        total: updatedRequest.total,
-      },
-    }))
+    try {
+      await api.staffEquipmentHandoff(
+        staffRequestDrawer.reference,
+        serverKeyByEquipmentId[equipmentId],
+        status === 'Returned' ? 'returned' : 'issued',
+      )
+      await loadStaffData()
+      setDrawerNotice('')
+    } catch (error) {
+      setDrawerNotice(errorMessage(error))
+    }
   }
 
   async function cancelStaffBooking() {
@@ -1610,7 +1702,7 @@ function App() {
     closeStaffRequestDrawer()
   }
 
-  function saveVenueProfileForm(event: FormEvent<HTMLFormElement>) {
+  async function saveVenueProfileForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const profile: VenueProfile = {
       ...venueProfileDraft,
@@ -1626,20 +1718,47 @@ function App() {
       return
     }
 
-    saveVenueProfile(profile)
-    setVenueProfile(profile)
-    setVenueProfileDraft(profile)
-    setVenueProfileError('')
+    try {
+      const saved = await api.staffUpdateVenue({
+        name: profile.name,
+        initials: profile.initials,
+        location: profile.location,
+        booking_link: profile.bookingLink,
+        description: profile.description,
+        show_open_play: profile.showOpenPlay,
+        show_coaching: profile.showCoaching,
+      })
+      const next = venueFromApi(saved, profile)
+      setVenueProfile(next)
+      setVenueProfileDraft(next)
+      setVenueProfileError('')
+    } catch (error) {
+      setVenueProfileError(errorMessage(error))
+    }
+  }
+
+  async function persistCourt(
+    courtIdValue: number,
+    payload: Parameters<typeof api.staffUpdateCourt>[1],
+  ) {
+    try {
+      await api.staffUpdateCourt(courtIdValue, payload)
+      const refreshed = await loadAvailability(date)
+      if (refreshed) reconcileCourtSelections(courtsFromApi(refreshed))
+      setCourtSettingsErrors((current) => ({ ...current, [courtIdValue]: '' }))
+    } catch (error) {
+      setCourtSettingsErrors((current) => ({ ...current, [courtIdValue]: errorMessage(error) }))
+    }
   }
 
   function updateCourtAvailability(courtIdValue: number, availabilityMode: Court['availabilityMode']) {
-    const updatedCourts = courts.map((court) =>
-      court.id === courtIdValue ? { ...court, availabilityMode } : court,
-    )
-    saveCourtSettings(updatedCourts)
-    setCourtSettings(updatedCourts)
-    reconcileCourtSelections(updatedCourts)
-    setCourtSettingsErrors((current) => ({ ...current, [courtIdValue]: '' }))
+    const court = courts.find((item) => item.id === courtIdValue)
+    void persistCourt(courtIdValue, {
+      operating_mode: availabilityMode === 'open' ? 'all_day' : availabilityMode,
+      ...(availabilityMode === 'custom' && court
+        ? { opens_at_hour: court.openHour, closes_at_hour: court.closeHour }
+        : {}),
+    })
   }
 
   function updateCourtHours(
@@ -1647,25 +1766,18 @@ function App() {
     field: 'openHour' | 'closeHour',
     value: number,
   ) {
-    const updatedCourts = courts.map((court) => {
-      if (court.id !== courtIdValue) return court
-      const updatedCourt = { ...court, [field]: value }
-      if (updatedCourt.openHour >= updatedCourt.closeHour) return court
-      return updatedCourt
-    })
-    const court = updatedCourts.find((item) => item.id === courtIdValue)
-    const wasSaved = court?.[field] === value
-    if (!wasSaved) {
+    const court = courts.find((item) => item.id === courtIdValue)
+    if (!court) return
+    const openHour = field === 'openHour' ? value : court.openHour
+    const closeHour = field === 'closeHour' ? value : court.closeHour
+    if (openHour >= closeHour) {
       setCourtSettingsErrors((current) => ({
         ...current,
         [courtIdValue]: 'Closing time must be later than opening time.',
       }))
       return
     }
-    saveCourtSettings(updatedCourts)
-    setCourtSettings(updatedCourts)
-    reconcileCourtSelections(updatedCourts)
-    setCourtSettingsErrors((current) => ({ ...current, [courtIdValue]: '' }))
+    void persistCourt(courtIdValue, { opens_at_hour: openHour, closes_at_hour: closeHour })
   }
 
   function reconcileCourtSelections(updatedCourts: Court[]) {
@@ -1694,12 +1806,10 @@ function App() {
       return
     }
 
-    const updatedCourts = courts.map((court) =>
-      court.id === courtIdValue ? { ...court, weekdayRate, weekendRate } : court,
-    )
-    saveCourtSettings(updatedCourts)
-    setCourtSettings(updatedCourts)
-    setCourtSettingsErrors((current) => ({ ...current, [courtIdValue]: '' }))
+    void persistCourt(courtIdValue, {
+      weekday_rate: weekdayRate.toFixed(2),
+      weekend_rate: weekendRate.toFixed(2),
+    })
   }
 
   function updateInventoryDraft(id: InventoryId, field: InventoryField, value: string) {
@@ -1709,35 +1819,47 @@ function App() {
     }))
   }
 
+  const inventoryKeys: Record<InventoryId, string> = {
+    paddles: 'paddles',
+    ballPacks: 'ball_packs',
+    trainingKits: 'training_kit',
+    ballMachines: 'ball_machine',
+  }
+
+  async function persistInventory(
+    id: InventoryId,
+    payload: Parameters<typeof api.staffUpdateEquipment>[1],
+  ) {
+    try {
+      const saved = await api.staffUpdateEquipment(inventoryKeys[id], payload)
+      const updatedSettings: InventorySettings = {
+        ...inventorySettings,
+        [id]: { rate: Number(saved.rate), stock: saved.stock, available: saved.is_available },
+      }
+      setInventorySettings(updatedSettings)
+      reconcileInventorySelections(updatedSettings)
+      setInventoryDrafts((current) => ({
+        ...current,
+        [id]: { rate: String(updatedSettings[id].rate), stock: String(updatedSettings[id].stock) },
+      }))
+      setInventoryErrors((current) => ({ ...current, [id]: '' }))
+    } catch (error) {
+      setInventoryErrors((current) => ({ ...current, [id]: errorMessage(error) }))
+    }
+  }
+
   function saveInventoryField(id: InventoryId, field: InventoryField) {
     const value = Number(inventoryDrafts[id][field])
     if (!Number.isInteger(value) || value < 0) {
       setInventoryErrors((current) => ({ ...current, [id]: 'Enter a non-negative whole number.' }))
       return
     }
-
-    const updatedSettings: InventorySettings = {
-      ...inventorySettings,
-      [id]: { ...inventorySettings[id], [field]: value },
-    }
-    saveInventorySettings(updatedSettings)
-    setInventorySettings(updatedSettings)
-    reconcileInventorySelections(updatedSettings)
-    setInventoryDrafts((current) => ({
-      ...current,
-      [id]: { ...current[id], [field]: String(value) },
-    }))
-    setInventoryErrors((current) => ({ ...current, [id]: '' }))
+    if (inventorySettings[id][field] === value) return
+    void persistInventory(id, field === 'rate' ? { rate: value.toFixed(2) } : { stock: value })
   }
 
   function updateInventoryAvailability(id: InventoryId, available: boolean) {
-    const updatedSettings: InventorySettings = {
-      ...inventorySettings,
-      [id]: { ...inventorySettings[id], available },
-    }
-    saveInventorySettings(updatedSettings)
-    setInventorySettings(updatedSettings)
-    reconcileInventorySelections(updatedSettings)
+    void persistInventory(id, { is_available: available })
   }
 
   function reconcileInventorySelections(settings: InventorySettings) {
@@ -1967,6 +2089,17 @@ function App() {
       })
   }
 
+  async function removeStaffBlock(id: string) {
+    try {
+      await api.staffDeleteBlock(Number(id))
+      await loadStaffData()
+      void loadAvailability(date)
+      setStaffActionError('')
+    } catch (error) {
+      setStaffActionError(errorMessage(error))
+    }
+  }
+
   async function runStaffRegistrationAction(
     sessionId: string,
     participantId: string,
@@ -2073,7 +2206,37 @@ function App() {
     })
   }
 
-  const lookupResultContent = lookupResult === undefined ? null : lookupResult ? (
+  const sessionLookupContent = sessionLookupResult ? (
+    <div className="lookup-result" aria-live="polite">
+      <div className="result-heading">
+        <div>
+          <p className="eyebrow">SESSION REFERENCE</p>
+          <h2>{sessionLookupResult.reference}</h2>
+        </div>
+        <span className={`request-status status-${sessionLookupResult.status === 'waitlisted' ? 'pending' : sessionLookupResult.status === 'released' ? 'declined' : 'confirmed'}`}>
+          {sessionLookupResult.status.replace('_', ' ').toUpperCase()}
+        </span>
+      </div>
+      <p className="lookup-date">{formatDate(sessionLookupResult.date)}</p>
+      <div className="lookup-court">
+        <strong>{sessionLookupResult.session_title}</strong>
+        <span>
+          {sessionLookupResult.court_name} · {formatHour(sessionLookupResult.start_hour)} –{' '}
+          {formatHour(sessionLookupResult.end_hour)}
+        </span>
+      </div>
+      <div className="lookup-footer">
+        <span>
+          {sessionLookupResult.status === 'waitlisted' && sessionLookupResult.waitlist_position
+            ? `Waitlist position ${sessionLookupResult.waitlist_position}`
+            : sessionLookupResult.player_name}
+        </span>
+        <strong>{formatMoney(Number(sessionLookupResult.price))}</strong>
+      </div>
+    </div>
+  ) : null
+
+  const lookupResultContent = sessionLookupResult ? sessionLookupContent : lookupResult === undefined ? null : lookupResult ? (
     <div className="lookup-result" aria-live="polite">
       <div className="result-heading">
         <div>
@@ -2792,7 +2955,11 @@ function App() {
                                       className="staff-free-spot"
                                       onClick={() => void runStaffRegistrationAction(session.id, participant.id, 'release')}
                                     >
-                                      {participant.status === 'Waitlisted' ? 'Remove' : 'Free spot'}
+                                      {participant.status === 'Waitlisted'
+                                        ? 'Remove'
+                                        : participant.status === 'Pending'
+                                          ? 'Decline'
+                                          : 'Free spot'}
                                     </button>
                                   </div>
                                 </div>
@@ -3219,22 +3386,27 @@ function App() {
                       <small>confirmed court slots</small>
                     </article>
                     <article className="staff-report-metric-highlight">
-                      <span>Confirmed booking value</span>
+                      <span>Quoted value (confirmed)</span>
                       <strong>{formatMoney(staffReportConfirmedValue)}</strong>
-                      <small>saved slot prices</small>
+                      <small>quoted at booking, not payments</small>
+                    </article>
+                    <article>
+                      <span>Declined</span>
+                      <strong>{staffReportBookings.filter((booking) => booking.status === 'Declined').length}</strong>
+                      <small>booking references</small>
+                    </article>
+                    <article>
+                      <span>Cancelled</span>
+                      <strong>{staffReportBookings.filter((booking) => booking.status === 'Cancelled').length}</strong>
+                      <small>booking references</small>
                     </article>
                     <article>
                       <span>Payments received</span>
-                      <strong>{formatMoney(0)}</strong>
-                      <small>Cash and GCash</small>
+                      <strong>{formatMoney(staffReportPaymentsReceived)}</strong>
+                      <small>recorded by staff</small>
                     </article>
                     <article>
-                      <span>Outstanding balances</span>
-                      <strong>{formatMoney(Math.max(0, staffReportConfirmedValue))}</strong>
-                      <small>confirmed bookings</small>
-                    </article>
-                    <article>
-                      <span>Rental and sales total</span>
+                      <span>Equipment quoted</span>
                       <strong>{formatMoney(staffReportRentalSales)}</strong>
                       <small>quoted equipment value</small>
                     </article>
@@ -3317,7 +3489,7 @@ function App() {
               )}
 
               <p className="staff-demo-note">
-                Demo staff workspace · Changes are stored in this browser only.
+                Staff workspace · Bookings, sessions and settings are saved to the server.
               </p>
             </div>
 
@@ -3549,6 +3721,25 @@ function App() {
                         </button>
                       </div>
                     </form>
+                  )}
+                  {staffDialog === 'block' && staffBlocks.filter((block) => block.date === staffDate).length > 0 && (
+                    <div className="staff-dialog-confirmed">
+                      <h3>Blocked on {formatRateDate(staffDate)}</h3>
+                      {staffBlocks
+                        .filter((block) => block.date === staffDate)
+                        .sort((a, b) => a.courtId - b.courtId || a.hour - b.hour)
+                        .map((block) => (
+                          <article className="staff-dialog-request" key={block.id}>
+                            <div>
+                              <strong>{courts.find((court) => court.id === block.courtId)?.name ?? `Court ${block.courtId}`}</strong>
+                              <small>{formatHour(block.hour)} · {block.reason}</small>
+                            </div>
+                            <button type="button" className="staff-decline-button" onClick={() => removeStaffBlock(block.id)}>
+                              Remove
+                            </button>
+                          </article>
+                        ))}
+                    </div>
                   )}
                 </section>
               </div>
@@ -3860,22 +4051,22 @@ function App() {
                     </div>
                     <div>
                       <small>Received</small>
-                      <strong>{formatMoney(staffPayments[selectedStaffRequest.reference] ?? 0)}</strong>
+                      <strong>{formatMoney(selectedPaid)}</strong>
                     </div>
                     <div>
                       <small>Balance due</small>
                       <strong>
-                        {formatMoney(Math.max(0, selectedStaffRequest.total - (staffPayments[selectedStaffRequest.reference] ?? 0)))}
+                        {formatMoney(Math.max(0, selectedStaffRequest.total - selectedPaid))}
                       </strong>
                     </div>
                     <span>
-                      {(staffPayments[selectedStaffRequest.reference] ?? 0) >= selectedStaffRequest.total
+                      {selectedPaid >= selectedStaffRequest.total
                         ? 'Paid'
-                        : (staffPayments[selectedStaffRequest.reference] ?? 0) > 0
+                        : selectedPaid > 0
                           ? 'Partially paid'
                           : 'Unpaid'}
                     </span>
-                    {(staffPaymentLog[selectedStaffRequest.reference] ?? []).map((entry, index) => (
+                    {selectedPayments.map((entry, index) => (
                       <p className="staff-request-payment-row" key={index}>
                         <span>{entry.method}</span>
                         <strong>{formatMoney(entry.amount)}</strong>
@@ -3921,19 +4112,14 @@ function App() {
                     <button
                       type="button"
                       className={
-                        staffCheckedIn[selectedStaffRequest.reference]
+                        selectedStaffRequest.checkedIn
                           ? 'staff-request-checkin is-checked'
                           : 'staff-request-checkin'
                       }
-                      aria-pressed={staffCheckedIn[selectedStaffRequest.reference] ?? false}
-                      onClick={() =>
-                        setStaffCheckedIn((current) => ({
-                          ...current,
-                          [selectedStaffRequest.reference]: !current[selectedStaffRequest.reference],
-                        }))
-                      }
+                      aria-pressed={selectedStaffRequest.checkedIn ?? false}
+                      onClick={() => void toggleBookingCheckIn(selectedStaffRequest)}
                     >
-                      {staffCheckedIn[selectedStaffRequest.reference] ? 'Checked in' : 'Check in player'}
+                      {selectedStaffRequest.checkedIn ? 'Checked in' : 'Check in player'}
                     </button>
                   )}
 

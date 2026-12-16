@@ -90,7 +90,23 @@ The backend tests use whichever database `.env` selects (MySQL needs permission 
 - Player/Staff demo perspective switch. Staff has agenda/grid calendar views, date and time navigation, pending-request review and confirmation/decline/cancellation, a multi-hour manual booking form with source tracking, a court/date/time-range block form, a Sessions view for creating sessions and managing participant check-in and spots, Court settings for venue details, court hours/rates, and shared inventory, and daily Reports for booking metrics, court hours, attendance, and records.
 - Player navigation for private court booking, Open Play discovery, and coaching sessions.
 
-Private court booking and the staff booking tools are now connected to the Django API and MySQL: availability, booking submission (with stale-quote and slot-conflict handling), reference-and-mobile lookup, staff login/logout, the staff request list, confirm/decline/cancel, manual bookings, and court blocks. Still local to the browser (`localStorage`/in-memory) for now: Open Play and coaching sessions with rosters, venue/court/inventory settings, staff-drawer equipment edits and handoff drafts. Reports use the API bookings for the selected date plus sample session data. Do not use this version to accept real bookings.
+Private court booking, staff booking tools, Open Play and coaching sessions (roster, capacity, waitlist, check-in, release, promote, duplicate-mobile rejection, no overlap with private bookings) and venue/court/inventory settings are connected to the Django API and MySQL. Players can look up either a booking reference or a session registration reference with their mobile number. Reports show booking counts by status and a **quoted** value for confirmed bookings (not payments received).
+
+## Acceptance checklist
+
+1. Book a court as a player, confirm it as staff, then look it up by reference and mobile number.
+2. Submit a second request for the same court-hour: it is rejected as a conflict.
+3. Fill an Open Play session: the next player is waitlisted; freeing a spot lets staff promote them; the same mobile cannot register twice.
+4. Create a block or a session over a booked hour: it is rejected; remove a block from Block time and the hour opens again.
+5. Change court hours or rates in Court settings, reload, and confirm the values persist and new quotes use them.
+
+## Known limitations
+
+- Booking check-in, payments and request-drawer equipment edits (add/remove, issued/returned) are all saved to the server. Equipment added by staff is checked against stock.
+- Reports show quoted values alongside recorded payments.
+- Session registrations have no separate decline status: Decline releases the registration.
+- On phones (≤700px) the page is scaled up with CSS `zoom` for readability; it has not been checked on real devices.
+- Do not use this version to accept real bookings.
 
 ## Backend foundation
 
